@@ -55,6 +55,10 @@ export class LockoutRuntime {
     requireText(request.streamId, "streamId");
     requireText(request.idempotencyKey, "idempotencyKey");
     requireText(request.decisionHash, "decisionHash");
+    if (!["enforced", "not_enforced", "unknown"].includes(request.outcome)) {
+      throw new TypeError("Invalid enforcement acknowledgement outcome");
+    }
+    if (request.integrationRef !== undefined) requireText(request.integrationRef, "integrationRef");
     const decisionRecord = await this.store.findByHash(principal.tenantId, request.streamId, request.decisionHash);
     if (!decisionRecord || decisionRecord.eventType !== "policy.decision") throw new Error("DECISION_EVIDENCE_NOT_FOUND");
     const payload: RuntimeEvidencePayload = {
