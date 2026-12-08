@@ -1,5 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import type { PolicyContext, PolicyRelease, PolicyReleaseStatus } from "@lockout/policy-engine";
+import { createPolicyService } from "@lockout/policy-engine";
+import type { PolicyReleaseRepository, PolicyAdminPrincipal } from "@lockout/policy-engine";
 import { createSignerService } from "@lockout/key-management";
 import type { EvidenceHashSigner } from "@lockout/proof-core";
 import { LockoutRuntime } from "@lockout/runtime";
@@ -131,6 +133,57 @@ async function authenticate(request: Request, env: LockoutWorkerEnv): Promise<Au
   }
 }
 class AuthError extends Error {}
+
+async function tenantRegistryName(tenantId: string): Promise<string> {
+  const bytes = new TextEncoder().encode(`LOCKOUT:TENANT-REGISTRY:V1\\0${tenantId}`);
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return `lockout-registry-v1-${Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+}
+
+function policyRepository(env: LockoutWorkerEnv): PolicyReleaseRepository {
+  const stubFor = async (tenantId: string): Promise<DurableObjectStubLike> => {
+    const name = await tenantRegistryName(tenantId);
+    return env.POLICY_REGISTRIES.get(env.POLICY_REGISTRIES.idFromName(name));
+  };
+  return {
+    create: async (release) => (await stubFor(release.tenantId)).createDraft(release),
+    get: async (tenantId, releaseId) => (await stubFor(tenantId)).getRelease(tenantId, releaseId),
+    getPublished: async (tenantId, policyId) => (await stubFor(tenantId)).getPublishedPolicy(tenantId, policyId),
+    transition: async (tenantId, releaseId, expectedStatus, next, actorId) =>
+      (await stubFor(tenantId)).transitionRelease(tenantId, releaseId, expectedStatus, next, actorId)
+  };
+}
+
+function createAdminPolicyService(env: LockoutWorkerEnv): { fetch(request: Request): Promise<Response> } {
+  return createPolicyService({
+    authenticateAdmin: async (request): Promise<PolicyAdminPrincipal | null> => {
+      const authorization = request.headers.get("authorization");
+      if (!authorization) return null;
+      let response: Response;
+      try {
+        response = await env.AUTH_SERVICE.fetch(new Request("https://auth.internal/v1/admin-principal", {
+          headers: { authorization }
+        }));
+      } catch {
+        throw new Error("AUTH_SERVICE_UNAVAILABLE");
+      }
+      if (!response.ok) return null;
+      const principal: unknown = await response.json();
+      if (!isObject(principal) || !Array.isArray(principal.roles)
+        || !principal.roles.includes("policy:admin")) return null;
+      try {
+        return {
+          tenantId: text(principal.tenantId, "admin_tenant"),
+          actorId: text(principal.actorId, "admin_actor")
+        };
+      } catch {
+        return null;
+      }
+    },
+    authorizeRuntimeService: async () => false,
+    repository: policyRepository(env)
+  });
+}
 
 async function streamObjectName(tenantId: string, streamId: string): Promise<string> {
   const bytes = new TextEncoder().encode(`LOCKOUT:STREAM:V1\0${tenantId}\0${streamId}`);
@@ -381,6 +434,14 @@ export default {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/health") {
       return json({ status: "ok", service: "lockout-edge", protocol: "lockout-evidence/v1" });
+    }
+    const policyAdminRoute = request.method === "POST" && (
+      url.pathname === "/v1/policies/drafts"
+      || /^\\/v1\\/policies\\/releases\\/[^/]+\\/(approve|publish|retire)$/.test(url.pathname)
+    );
+    if (policyAdminRoute) {
+      const policyPath = url.pathname.replace(/^\\/v1\\/policies/, "/v1");
+      return createAdminPolicyService(env).fetch(new Request(new URL(policyPath, request.url), request));
     }
     if (request.method !== "POST"
       || (url.pathname !== "/v1/decisions" && url.pathname !== "/v1/enforcement-acknowledgements")) {
