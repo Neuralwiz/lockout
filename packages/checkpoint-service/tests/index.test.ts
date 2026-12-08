@@ -81,6 +81,23 @@ describe("independent checkpoint Worker", () => {
     expect(otherStream.status).toBe(404);
   });
 
+
+  it("keeps the highest checkpoint when concurrent publishers race", async () => {
+    const [lower, higher] = await Promise.all([
+      worker.fetch(request("/v1/checkpoints/publish", input("tenant-race", 2, hashB))),
+      worker.fetch(request("/v1/checkpoints/publish", input("tenant-race", 3, hashC)))
+    ]);
+    expect([200, 409]).toContain(lower.status);
+    expect([200, 409]).toContain(higher.status);
+    const latest = await worker.fetch(request("/v1/checkpoints/latest", {
+      tenantId: "tenant-race", streamId: "events"
+    }));
+    expect(latest.status).toBe(200);
+    await expect(latest.json()).resolves.toMatchObject({
+      checkpoint: { recordCount: 3, headHash: hashC }
+    });
+  });
+
   it("advances the checkpoint head without mutating the prior signed value", async () => {
     const firstResponse = await worker.fetch(request("/v1/checkpoints/publish", input("tenant-advance", 1, hashA)));
     const first = await firstResponse.json() as { checkpoint: { recordCount: number; headHash: string } };
