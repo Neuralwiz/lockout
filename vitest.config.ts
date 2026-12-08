@@ -6,7 +6,7 @@ const signerKeys = await webcrypto.subtle.generateKey(
   { name: "Ed25519" },
   true,
   ["sign", "verify"]
-);
+) as CryptoKeyPair;
 
 function toHex(bytes: Uint8Array): string {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
