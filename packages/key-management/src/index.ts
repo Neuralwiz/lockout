@@ -80,3 +80,5 @@ export async function buildTenantVerificationKeys(
   }
   return result;
 }
+
+export * from "./signer-service.js";
