@@ -63,8 +63,50 @@ function decisionRequest(token: string, idempotencyKey: string, streamId: string
   });
 }
 
+async function registryObjectName(tenantId: string): Promise<string> {
+  const bytes = new TextEncoder().encode(`LOCKOUT:TENANT-REGISTRY:V1\\0${tenantId}`);
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return `lockout-registry-v1-${Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+}
+
+async function seedRuntimeTenant(tenantId: string, publicKeyHex: string, keyId = `${tenantId}-ed25519-v1`): Promise<void> {
+  const registryName = await registryObjectName(tenantId);
+  const policyRegistry = testEnv.POLICY_REGISTRIES.get(testEnv.POLICY_REGISTRIES.idFromName(registryName));
+  const keyRegistry = testEnv.KEY_REGISTRIES.get(testEnv.KEY_REGISTRIES.idFromName(registryName));
+  const document = {
+    policyId: "integration-policy",
+    version: "v1",
+    defaultEffect: "deny" as const,
+    defaultReasonCode: "DEFAULT_DENY",
+    rules: [{
+      id: "adult-chat", priority: 10, feature: "chat", ageBands: ["adult" as const],
+      effect: "allow" as const, reasonCode: "ADULT_CHAT_ALLOWED"
+    }]
+  };
+  const draft = await createPolicyDraft({
+    tenantId, releaseId: `integration-release-${tenantId}`, document,
+    createdBy: "integration-policy-author", createdAt: "2026-12-08T10:00:00.000Z"
+  });
+  if (!await policyRegistry.createDraft(draft)) throw new Error("INTEGRATION_POLICY_DRAFT_ALREADY_EXISTS");
+  const approved = await approvePolicyRelease(draft, "integration-independent-reviewer", "2026-12-08T10:01:00.000Z");
+  if (!await policyRegistry.transitionRelease(
+    tenantId, draft.releaseId, "draft", approved, "integration-independent-reviewer"
+  )) throw new Error("INTEGRATION_POLICY_APPROVAL_FAILED");
+  const published = await publishPolicyRelease(approved, "2026-12-08T10:02:00.000Z");
+  if (!await policyRegistry.transitionRelease(
+    tenantId, draft.releaseId, "approved", published, "integration-policy-publisher"
+  )) throw new Error("INTEGRATION_POLICY_PUBLISH_FAILED");
+  const key = registerTenantKey({
+    tenantId, keyId, publicKeyHex, createdAt: "2026-12-08T10:00:00.000Z"
+  });
+  if (!await keyRegistry.registerKey(key, "integration-key-admin")) {
+    throw new Error("INTEGRATION_KEY_REGISTRATION_FAILED");
+  }
+}
+
 describe("Cloudflare Workers integration", () => {
-  it("executes a full decision and enforcement lifecycle through a real SQLite Durable Object", async () => {
+  it("executes a full decision and enforcement lifecycle through tenant registries and external custody", async () => {
+    await seedRuntimeTenant("integration-tenant", testEnv.TEST_SIGNER_PUBLIC_KEY_A);
     const firstResponse = await worker.fetch(decisionRequest("Bearer integration-user-token", "integration-decision-1", "lifecycle-events"));
     expect(firstResponse.status).toBe(200);
     const first = await firstResponse.json() as WorkerResponse;
@@ -109,14 +151,15 @@ describe("Cloudflare Workers integration", () => {
     expect(acknowledgement.evidence.tenantId).toBe("integration-tenant");
   });
 
-  it("fails closed when the signer returns key metadata for a different tenant", async () => {
+  it("fails closed when external custody returns a signature for the wrong registered public key", async () => {
+    await seedRuntimeTenant("integration-tenant-mismatch", testEnv.TEST_SIGNER_PUBLIC_KEY_A, "mismatch-custody-key");
     const response = await worker.fetch(decisionRequest(
       "Bearer integration-mismatch-signer-token",
-      "mismatched-signer-key",
+      "mismatched-custody-signature",
       "mismatched-signer-events"
     ));
-    expect(response.status).toBe(502);
-    await expect(response.json()).resolves.toEqual({ error: "UPSTREAM_INVALID_RESPONSE" });
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toEqual({ error: "UPSTREAM_UNAVAILABLE" });
   });
 
   it("persists policy releases and their audit chain in a SQLite-backed Durable Object", async () => {
@@ -187,6 +230,8 @@ describe("Cloudflare Workers integration", () => {
   });
 
   it("keeps identical stream names isolated across authenticated tenants", async () => {
+    await seedRuntimeTenant("integration-tenant", testEnv.TEST_SIGNER_PUBLIC_KEY_A);
+    await seedRuntimeTenant("integration-tenant-b", testEnv.TEST_SIGNER_PUBLIC_KEY_B);
     const aResponse = await worker.fetch(decisionRequest("Bearer integration-user-token", "tenant-isolation-key", "tenant-isolation-events"));
     const bResponse = await worker.fetch(decisionRequest("Bearer integration-tenant-b-token", "tenant-isolation-key", "tenant-isolation-events"));
     expect(aResponse.status).toBe(200);
