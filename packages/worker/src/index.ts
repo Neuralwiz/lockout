@@ -29,7 +29,7 @@ interface DurableObjectStubLike {
   createDraft(release: PolicyRelease): Promise<boolean>;
   getRelease(tenantId: string, releaseId: string): Promise<PolicyRelease | null>;
   getPublishedPolicy(tenantId: string, policyId: string): Promise<PolicyRelease | null>;
-  transitionRelease(tenantId: string, releaseId: PolicyReleaseStatus, expectedStatus: PolicyReleaseStatus,
+  transitionRelease(tenantId: string, releaseId: string, expectedStatus: PolicyReleaseStatus,
     next: PolicyRelease, actorId: string): Promise<boolean>;
   listPolicyAudit(tenantId: string): Promise<PolicyAuditEvent[]>;
   getActiveKey(tenantId: string): Promise<TenantKeyRecord | null>;
