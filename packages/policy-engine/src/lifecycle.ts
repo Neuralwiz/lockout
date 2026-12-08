@@ -33,6 +33,13 @@ function normalizedTime(value: string, label: string): string {
 function policyAsJson(policy: PolicyDocument): JsonValue {
   return JSON.parse(JSON.stringify(policy)) as JsonValue;
 }
+function deepFreeze<T>(value: T): T {
+  if (value && typeof value === "object" && !Object.isFrozen(value)) {
+    for (const child of Object.values(value as Record<string, unknown>)) deepFreeze(child);
+    Object.freeze(value);
+  }
+  return value;
+}
 
 export async function fingerprintPolicy(policy: PolicyDocument): Promise<string> {
   validatePolicyDocument(policy);
@@ -46,7 +53,7 @@ export async function createPolicyDraft(input: {
   validActor(input.tenantId, "tenantId");
   validActor(input.releaseId, "releaseId");
   validActor(input.createdBy, "createdBy");
-  const document = structuredClone(input.document);
+  const document = deepFreeze(structuredClone(input.document));
   const contentHash = await fingerprintPolicy(document);
   return Object.freeze({
     tenantId: input.tenantId, releaseId: input.releaseId, status: "draft", document, contentHash,
