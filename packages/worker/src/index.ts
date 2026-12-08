@@ -336,7 +336,7 @@ export class LockoutEvidenceDurableObject extends DurableObject<LockoutWorkerEnv
           method: "POST", headers: { "content-type": "application/json" },
           body: JSON.stringify({ tenantId })
         }));
-        if (!activeResponse.ok) throw new Error("SIGNER_SERVICE_UNAVAILABLE");
+        if (!activeResponse.ok) throw new Error(`SIGNER_ACTIVE_KEY_UNAVAILABLE_${activeResponse.status}`);
         const active: unknown = await activeResponse.json();
         if (!isObject(active) || active.tenantId !== tenantId || active.algorithm !== "Ed25519" || active.status !== "active") {
           throw new Error("INVALID_SIGNER_RESPONSE");
@@ -349,7 +349,7 @@ export class LockoutEvidenceDurableObject extends DurableObject<LockoutWorkerEnv
               method: "POST", headers: { "content-type": "application/json" },
               body: JSON.stringify({ tenantId, keyId, hash })
             }));
-            if (!response.ok) throw new Error("SIGNER_SERVICE_UNAVAILABLE");
+            if (!response.ok) throw new Error(`SIGNER_SIGN_UNAVAILABLE_${response.status}`);
             const result: unknown = await response.json();
             if (!isObject(result) || result.tenantId !== tenantId || result.keyId !== keyId
               || result.algorithm !== "Ed25519") throw new Error("INVALID_SIGNER_RESPONSE");
