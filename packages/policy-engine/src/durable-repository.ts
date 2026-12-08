@@ -92,7 +92,8 @@ export class DurablePolicyReleaseRepository implements PolicyReleaseRepository {
     tenantId: string,
     releaseId: string,
     expectedStatus: PolicyReleaseStatus,
-    next: PolicyRelease
+    next: PolicyRelease,
+    actorId: string
   ): Promise<boolean> {
     this.assertTenant(tenantId);
     if (next.tenantId !== tenantId || next.releaseId !== releaseId) {
@@ -118,9 +119,7 @@ export class DurablePolicyReleaseRepository implements PolicyReleaseRepository {
       await tx.put(key, next);
       const action = next.status === "approved" ? "release.approved"
         : next.status === "published" ? "release.published" : "release.retired";
-      const actorId = next.status === "approved" ? next.approval?.approverId ?? "unknown"
-        : next.status === "published" ? next.approval?.approverId ?? "unknown" : "system";
-      const occurredAt = next.status === "approved" ? next.approval?.approvedAt ?? next.createdAt
+            const occurredAt = next.status === "approved" ? next.approval?.approvedAt ?? next.createdAt
         : next.status === "published" ? next.publishedAt ?? next.createdAt : next.retiredAt ?? next.createdAt;
       await appendAudit(tx, {
         tenantId, action, releaseId, actorId, occurredAt, contentHash: next.contentHash
