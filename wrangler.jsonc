@@ -14,5 +14,8 @@
     { "tag": "v1", "new_sqlite_classes": ["LockoutEvidenceDurableObject"] },
     { "tag": "v2", "new_sqlite_classes": ["LockoutPolicyRegistryDurableObject", "LockoutKeyRegistryDurableObject"] }
   ],
+  "services": [
+    { "binding": "CHECKPOINT_SERVICE", "service": "lockout-checkpoints" }
+  ],
   "observability": { "enabled": true }
 }
