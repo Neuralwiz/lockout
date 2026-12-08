@@ -1,6 +1,7 @@
 import { webcrypto } from "node:crypto";
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
+import { fingerprintPolicy } from "./packages/policy-engine/src/lifecycle.js";
 
 const signerKeys = new Map<string, CryptoKeyPair>();
 for (const tenantId of ["integration-tenant", "integration-tenant-b"]) {
@@ -19,6 +20,22 @@ const signerPublicKeys = new Map<string, string>();
 for (const [tenantId, keyPair] of signerKeys) {
   signerPublicKeys.set(tenantId, toHex(new Uint8Array(await webcrypto.subtle.exportKey("raw", keyPair.publicKey))));
 }
+
+const integrationPolicy = {
+  policyId: "integration-policy",
+  version: "v1",
+  defaultEffect: "deny" as const,
+  defaultReasonCode: "DEFAULT_DENY",
+  rules: [{
+    id: "adult-chat",
+    priority: 10,
+    feature: "chat",
+    ageBands: ["adult" as const],
+    effect: "allow" as const,
+    reasonCode: "ADULT_CHAT_ALLOWED"
+  }]
+};
+const integrationPolicyHash = await fingerprintPolicy(integrationPolicy);
 
 export default defineConfig({
   plugins: [
@@ -54,20 +71,17 @@ export default defineConfig({
               tenantId: input.tenantId,
               releaseId: "integration-release-v1",
               status: "published",
-              document: {
-                policyId: "integration-policy",
-                version: "v1",
-                defaultEffect: "deny",
-                defaultReasonCode: "DEFAULT_DENY",
-                rules: [{
-                  id: "adult-chat",
-                  priority: 10,
-                  feature: "chat",
-                  ageBands: ["adult"],
-                  effect: "allow",
-                  reasonCode: "ADULT_CHAT_ALLOWED"
-                }]
-              }
+              document: integrationPolicy,
+              contentHash: integrationPolicyHash,
+              createdBy: "integration-policy-author",
+              createdAt: "2026-12-08T10:00:00.000Z",
+              approval: {
+                approverId: "integration-independent-reviewer",
+                approvedAt: "2026-12-08T10:01:00.000Z",
+                contentHash: integrationPolicyHash
+              },
+              publishedAt: "2026-12-08T10:02:00.000Z",
+              retiredAt: null
             });
           },
           SIGNER_SERVICE: async (request: Request) => {
@@ -78,7 +92,7 @@ export default defineConfig({
             if (url.pathname === "/v1/active-key") {
               const input = await request.json() as { tenantId: string };
               if (!input.tenantId) return new Response(null, { status: 403 });
-              return Response.json({ keyId: `${input.tenantId}-ed25519-v1` });
+              return Response.json({ tenantId: input.tenantId, keyId: `${input.tenantId}-ed25519-v1`, algorithm: "Ed25519", status: "active" });
             }
             if (url.pathname === "/v1/sign") {
               const input = await request.json() as { tenantId: string; keyId: string; hash: string };
@@ -98,7 +112,7 @@ export default defineConfig({
                 tenantKeyPair.privateKey,
                 payload
               );
-              return Response.json({ signature: toHex(new Uint8Array(signature)) });
+              return Response.json({ tenantId: input.tenantId, keyId: input.keyId, algorithm: "Ed25519", signature: toHex(new Uint8Array(signature)) });
             }
             return new Response(null, { status: 404 });
           }
