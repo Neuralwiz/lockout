@@ -33,7 +33,8 @@ interface RegistryStub {
   getKey(tenantId: string, keyId: string): Promise<ReturnType<typeof registerTenantKey> | null>;
   rotateKey(input: { tenantId: string; currentKeyId: string; next: ReturnType<typeof registerTenantKey>;
     changedAt: string; actorId: string }): Promise<boolean>;
-  listKeyAudit(tenantId: string): Promise<Array<{ sequence: number; action: string; actorId: string }>>;\n  revokeKey(input: { tenantId: string; keyId: string; revokedAt: string; reason: string; actorId: string }): Promise<boolean>;
+  listKeyAudit(tenantId: string): Promise<Array<{ sequence: number; action: string; actorId: string }>>;
+  revokeKey(input: { tenantId: string; keyId: string; revokedAt: string; reason: string; actorId: string }): Promise<boolean>;
 }
 interface RegistryNamespace {
   idFromName(name: string): unknown;
