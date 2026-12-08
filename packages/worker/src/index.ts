@@ -6,12 +6,14 @@ import type { AuthenticatedPrincipal, DecisionRequest, EnforcementAcknowledgemen
 import { DurableObjectEvidenceStore, type DurableObjectStorageLike } from "@lockout/runtime";
 import {
   DurablePolicyReleaseRepository,
-  type PolicyDurableStorage
+  type PolicyDurableStorage,
+  type PolicyAuditEvent
 } from "@lockout/policy-engine";
 import {
   DurableTenantKeyRegistry,
   type KeyDurableStorage,
-  type TenantKeyRecord
+  type TenantKeyRecord,
+  type KeyAuditEvent
 } from "@lockout/key-management";
 
 interface ServiceBinding {
@@ -194,6 +196,12 @@ export class LockoutPolicyRegistryDurableObject extends TenantScopedDurableObjec
       this.ctx.storage as DurableObjectStorageLike & PolicyDurableStorage, tenantId
     ).transition(tenantId, releaseId, expectedStatus, next, actorId);
   }
+  async listPolicyAudit(tenantId: string): Promise<PolicyAuditEvent[]> {
+    await this.bindTenant(tenantId);
+    return new DurablePolicyReleaseRepository(
+      this.ctx.storage as DurableObjectStorageLike & PolicyDurableStorage, tenantId
+    ).listAudit(tenantId);
+  }
 }
 
 export class LockoutKeyRegistryDurableObject extends TenantScopedDurableObject {
@@ -226,6 +234,10 @@ export class LockoutKeyRegistryDurableObject extends TenantScopedDurableObject {
   }): Promise<boolean> {
     await this.bindTenant(input.tenantId);
     return this.registry(input.tenantId).revoke(input);
+  }
+  async listKeyAudit(tenantId: string): Promise<KeyAuditEvent[]> {
+    await this.bindTenant(tenantId);
+    return this.registry(tenantId).listAudit(tenantId);
   }
 }
 
