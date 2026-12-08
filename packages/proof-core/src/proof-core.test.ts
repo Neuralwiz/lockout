@@ -49,6 +49,35 @@ describe("signed evidence chain", () => {
     expect(report.headHash).toBe(second.hash);
   });
 
+  it("detects a truncated but otherwise valid chain when an external checkpoint is supplied", async () => {
+    const pair = await generateEphemeralEd25519KeyPair();
+    const first = await createEvidenceRecord(event(), {
+      sequence: 1, previousHash: null, keyId: "key-a", privateKey: pair.privateKey
+    });
+    const second = await createEvidenceRecord(event("policy.enforced"), {
+      sequence: 2, previousHash: first.hash, keyId: "key-a", privateKey: pair.privateKey
+    });
+    const trustedKeys = new Map([["key-a", pair.publicKey]]);
+    const withoutCheckpoint = await verifyEvidenceChain([first], trustedKeys);
+    expect(withoutCheckpoint.status).toBe("verified");
+    const truncated = await verifyEvidenceChain([first], trustedKeys, {
+      tenantId: "tenant_test", streamId: "stream_test", recordCount: 2, headHash: second.hash
+    });
+    expect(truncated.status).toBe("invalid");
+    expect(truncated.failure?.code).toBe("CHECKPOINT_COUNT_MISMATCH");
+  });
+
+  it("rejects a checkpoint for a different tenant or stream", async () => {
+    const pair = await generateEphemeralEd25519KeyPair();
+    const record = await createEvidenceRecord(event(), {
+      sequence: 1, previousHash: null, keyId: "key-a", privateKey: pair.privateKey
+    });
+    const report = await verifyEvidenceChain([record], new Map([["key-a", pair.publicKey]]), {
+      tenantId: "tenant_other", streamId: "stream_test", recordCount: 1, headHash: record.hash
+    });
+    expect(report.failure?.code).toBe("CHECKPOINT_SCOPE_MISMATCH");
+  });
+
   it("detects payload tampering", async () => {
     const pair = await generateEphemeralEd25519KeyPair();
     const record = await createEvidenceRecord(event(), {
