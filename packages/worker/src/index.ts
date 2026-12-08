@@ -562,6 +562,7 @@ export default {
         if (error instanceof AuthError) return json({ error: error.message }, 401);
         if (error instanceof TypeError || error instanceof RangeError) return json({ error: error.message }, 400);
         if (error instanceof Error && error.message === "EVIDENCE_STREAM_EMPTY_OR_INVALID") return json({ error: "EVIDENCE_STREAM_NOT_FOUND" }, 404);
+        if (error instanceof Error && error.message === "EVIDENCE_EXPORT_TOO_LARGE") return json({ error: error.message }, 413);
         if (error instanceof Error && /UNAVAILABLE/.test(error.message)) return json({ error: "UPSTREAM_UNAVAILABLE" }, 503);
         return json({ error: "EVIDENCE_EXPORT_FAILED" }, 500);
       }
