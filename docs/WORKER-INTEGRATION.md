@@ -16,6 +16,8 @@ The packages/worker entrypoint provides the first Worker boundary:
 
 The Worker intentionally does not invent service names, credentials, or tenant key material. Before deployment, configure these service bindings in Cloudflare or extend wrangler.jsonc with the actual Worker names:
 
+The repository contains service cores for the policy and signer boundaries, but not deployable service Workers or production persistence adapters. The policy core exposes `POST /v1/drafts`, `POST /v1/releases/:releaseId/approve`, `POST /v1/releases/:releaseId/publish`, `POST /v1/releases/:releaseId/retire`, and the runtime lookup below. Its repository contract requires tenant-scoped reads and atomic compare-and-swap transitions. The signer core exposes the two signer routes below and delegates private-key operations to an injected custody provider.
+
 | Binding | Contract |
 |---|---|
 | AUTH_SERVICE | Internal /v1/principal request; validates the incoming Authorization header and returns { tenantId, subjectId }; returns 401/403 for invalid credentials |
