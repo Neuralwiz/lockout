@@ -47,7 +47,7 @@ export class LockoutRuntime {
     // policy version. A retry returns its original receipt after policy changes
     // or an upstream policy/signer outage.
     const actorFingerprint = await sha256(new TextEncoder().encode(
-      `LOCKOUT:IDEMPOTENCY-SUBJECT:V1\\0${principal.tenantId}\\0${principal.subjectId}`
+      `LOCKOUT:IDEMPOTENCY-SUBJECT:V1\0${principal.tenantId}\0${principal.subjectId}`
     ));
     const requestHash = await sha256(new TextEncoder().encode(canonicalize(toJson({
       kind: "policy.decision.request",
@@ -138,7 +138,7 @@ export class LockoutRuntime {
     policyId: string, policyVersion: string, payload: RuntimeEvidencePayload
   ): Promise<{ evidence: import("@lockout/proof-core").EvidenceRecord }> {
     const actorFingerprint = await sha256(new TextEncoder().encode(
-      `LOCKOUT:IDEMPOTENCY-SUBJECT:V1\\0${tenantId}\\0${subjectId}`
+      `LOCKOUT:IDEMPOTENCY-SUBJECT:V1\0${tenantId}\0${subjectId}`
     ));
     const requestHash = await sha256(new TextEncoder().encode(canonicalize(toJson({
       tenantId, actorFingerprint, streamId, policyId, policyVersion, payload
