@@ -69,6 +69,8 @@ export class DurablePolicyReleaseRepository implements PolicyReleaseRepository {
     if (release.status !== "draft" || release.approval !== null
       || release.publishedAt !== null || release.retiredAt !== null
       || !release.releaseId.trim() || !release.createdBy.trim()
+      || !Number.isFinite(new Date(release.createdAt).getTime())
+      || new Date(release.createdAt).toISOString() !== release.createdAt
       || await fingerprintPolicy(release.document) !== release.contentHash) {
       throw new Error("POLICY_DRAFT_INVALID");
     }
@@ -113,6 +115,7 @@ export class DurablePolicyReleaseRepository implements PolicyReleaseRepository {
     if (next.tenantId !== tenantId || next.releaseId !== releaseId) {
       throw new Error("POLICY_TENANT_SCOPE_MISMATCH");
     }
+    if (!actorId.trim() || actorId.length > 256) throw new TypeError("POLICY_AUDIT_ACTOR_REQUIRED");
     return this.storage.transaction(async (tx) => {
       const key = this.releaseKey(releaseId);
       const current = await tx.get<PolicyRelease>(key);
