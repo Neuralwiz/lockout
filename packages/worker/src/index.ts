@@ -26,7 +26,18 @@ interface DurableObjectIdLike {}
 interface DurableObjectStubLike {
   decide(principal: AuthenticatedPrincipal, request: DecisionRequest): Promise<unknown>;
   acknowledgeEnforcement(principal: AuthenticatedPrincipal, request: EnforcementAcknowledgement): Promise<unknown>;
-  [method: string]: unknown;
+  createDraft(release: PolicyRelease): Promise<boolean>;
+  getRelease(tenantId: string, releaseId: string): Promise<PolicyRelease | null>;
+  getPublishedPolicy(tenantId: string, policyId: string): Promise<PolicyRelease | null>;
+  transitionRelease(tenantId: string, releaseId: PolicyReleaseStatus, expectedStatus: PolicyReleaseStatus,
+    next: PolicyRelease, actorId: string): Promise<boolean>;
+  listPolicyAudit(tenantId: string): Promise<PolicyAuditEvent[]>;
+  getActiveKey(tenantId: string): Promise<TenantKeyRecord | null>;
+  getKey(tenantId: string, keyId: string): Promise<TenantKeyRecord | null>;
+  registerKey(record: TenantKeyRecord, actorId: string): Promise<boolean>;
+  rotateKey(input: { tenantId: string; currentKeyId: string; next: TenantKeyRecord; changedAt: string; actorId: string }): Promise<boolean>;
+  revokeKey(input: { tenantId: string; keyId: string; revokedAt: string; reason: string; actorId: string }): Promise<boolean>;
+  listKeyAudit(tenantId: string): Promise<KeyAuditEvent[]>;
 }
 interface DurableObjectNamespaceLike {
   idFromName(name: string): DurableObjectIdLike;
@@ -40,10 +51,6 @@ export interface LockoutWorkerEnv {
   readonly POLICY_REGISTRIES: DurableObjectNamespaceLike;
   readonly KEY_REGISTRIES: DurableObjectNamespaceLike;
   readonly AUTH_SERVICE: ServiceBinding;
-  readonly POLICY_SERVICE: ServiceBinding;
-  readonly SIGNER_SERVICE: ServiceBinding;
-  readonly POLICY_SERVICE_TOKEN: string;
-  readonly SIGNER_SERVICE_TOKEN: string;
   readonly KEY_CUSTODY: ServiceBinding;
   readonly KEY_CUSTODY_TOKEN: string;
 }
