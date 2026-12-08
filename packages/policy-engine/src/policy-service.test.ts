@@ -132,6 +132,14 @@ describe("tenant policy service boundary", () => {
       tenantId: "tenant-b", policyId: "social-controls"
     }, "worker-service-token"));
     expect(crossTenant.status).toBe(401);
+
+    const retire = await service.fetch(request("/v1/releases/release-3/retire"));
+    expect(retire.status).toBe(200);
+    await expect(retire.json()).resolves.toMatchObject({ status: "retired" });
+    const afterRetirement = await service.fetch(request("/v1/published-policy", {
+      tenantId: "tenant-a", policyId: "social-controls"
+    }, "worker-service-token"));
+    expect(afterRetirement.status).toBe(404);
   });
 
   it("fails closed when the repository compare-and-swap loses a race", async () => {
