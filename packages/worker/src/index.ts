@@ -40,6 +40,7 @@ interface DurableObjectStubLike {
   rotateKey(input: { tenantId: string; currentKeyId: string; next: TenantKeyRecord; changedAt: string; actorId: string }): Promise<boolean>;
   revokeKey(input: { tenantId: string; keyId: string; revokedAt: string; reason: string; actorId: string }): Promise<boolean>;
   listKeyAudit(tenantId: string): Promise<KeyAuditEvent[]>;
+  exportEvidence(tenantId: string, streamId: string): Promise<{ records: import("@lockout/proof-core").EvidenceRecord[]; checkpoint: { tenantId: string; streamId: string; recordCount: number; headHash: string } }>;
 }
 interface DurableObjectNamespaceLike {
   idFromName(name: string): DurableObjectIdLike;
@@ -486,6 +487,34 @@ export class LockoutEvidenceDurableObject extends DurableObject<LockoutWorkerEnv
     return new LockoutRuntime(policies, keys, store);
   }
 
+  async exportEvidence(tenantId: string, streamId: string): Promise<{
+    records: import("@lockout/proof-core").EvidenceRecord[];
+    checkpoint: { tenantId: string; streamId: string; recordCount: number; headHash: string };
+  }> {
+    await this.bindScope(tenantId, streamId);
+    const storage = this.ctx.storage as DurableObjectStorageLike;
+    const head = await storage.get<{ sequence: number; hash: string }>("head");
+    if (!head || head.sequence < 1 || !/^[0-9a-f]{64}$/i.test(head.hash)) {
+      throw new Error("EVIDENCE_STREAM_EMPTY_OR_INVALID");
+    }
+    const records: import("@lockout/proof-core").EvidenceRecord[] = [];
+    for (let sequence = 1; sequence <= head.sequence; sequence += 1) {
+      const record = await storage.get<import("@lockout/proof-core").EvidenceRecord>(
+        `record:${sequence.toString().padStart(16, "0")}`
+      );
+      if (!record || record.tenantId !== tenantId || record.streamId !== streamId || record.sequence !== sequence) {
+        throw new Error("EVIDENCE_STREAM_INCOMPLETE");
+      }
+      records.push(record);
+    }
+    const last = records.at(-1);
+    if (!last || last.hash !== head.hash) throw new Error("EVIDENCE_STREAM_HEAD_MISMATCH");
+    return {
+      records,
+      checkpoint: { tenantId, streamId, recordCount: head.sequence, headHash: head.hash }
+    };
+  }
+
   async decide(principal: AuthenticatedPrincipal, request: DecisionRequest): Promise<unknown> {
     await this.bindScope(principal.tenantId, request.streamId);
     return this.runtime(principal.tenantId, request.streamId).decide(principal, request);
@@ -505,6 +534,37 @@ export default {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/health") {
       return json({ status: "ok", service: "lockout-edge", protocol: "lockout-evidence/v1" });
+    }
+    if (request.method === "POST" && url.pathname === "/v1/evidence/exports") {
+      try {
+        const authorization = request.headers.get("authorization");
+        if (!authorization) throw new AuthError("UNAUTHENTICATED");
+        const authResponse = await env.AUTH_SERVICE.fetch(new Request("https://auth.internal/v1/admin-principal", {
+          headers: { authorization }
+        }));
+        if (authResponse.status === 401 || authResponse.status === 403) throw new AuthError("UNAUTHENTICATED");
+        if (!authResponse.ok) throw new Error("AUTH_SERVICE_UNAVAILABLE");
+        const admin: unknown = await authResponse.json();
+        if (!isObject(admin) || !Array.isArray(admin.roles) || !admin.roles.includes("evidence:export")) {
+          throw new AuthError("UNAUTHENTICATED");
+        }
+        const tenantId = text(admin.tenantId, "export_tenant");
+        const streamId = text((await readJson(request)).streamId, "stream_id");
+        const name = await streamObjectName(tenantId, streamId);
+        const stub = env.EVIDENCE_STREAMS.get(env.EVIDENCE_STREAMS.idFromName(name));
+        const exported = await stub.exportEvidence(tenantId, streamId);
+        return json({
+          format: "lockout-evidence-bundle/v1", tenantId, streamId,
+          exportedAt: new Date().toISOString(), records: exported.records,
+          checkpoint: exported.checkpoint
+        });
+      } catch (error) {
+        if (error instanceof AuthError) return json({ error: error.message }, 401);
+        if (error instanceof TypeError || error instanceof RangeError) return json({ error: error.message }, 400);
+        if (error instanceof Error && error.message === "EVIDENCE_STREAM_EMPTY_OR_INVALID") return json({ error: "EVIDENCE_STREAM_NOT_FOUND" }, 404);
+        if (error instanceof Error && /UNAVAILABLE/.test(error.message)) return json({ error: "UPSTREAM_UNAVAILABLE" }, 503);
+        return json({ error: "EVIDENCE_EXPORT_FAILED" }, 500);
+      }
     }
     const keyAdminRoute = request.method === "POST" && (
       url.pathname === "/v1/keys"
