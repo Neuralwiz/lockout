@@ -46,7 +46,7 @@ function canonicalFixture(value: unknown): string {
   throw new TypeError("Invalid fixture JSON value");
 }
 const policyBytes = new TextEncoder().encode(
-  `LOCKOUT:POLICY:V1\\0${canonicalFixture(integrationPolicy)}`
+  `LOCKOUT:POLICY:V1\0${canonicalFixture(integrationPolicy)}`
 );
 const integrationPolicyHash = toHex(new Uint8Array(
   await webcrypto.subtle.digest("SHA-256", policyBytes)
