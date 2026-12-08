@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { exportRawPublicKey, generateEphemeralEd25519KeyPair, signEvidenceHash, verifyEvidenceSignature, importRawPublicKey } from "@lockout/proof-core";
 import { createSignerService, registerTenantKey, type SignerKeyRegistry } from "./index.js";
 
 const hash = "ab".repeat(32);
@@ -66,25 +67,38 @@ describe("tenant signer service boundary", () => {
     expect(custodyCalls).toBe(0);
   });
 
-  it("signs only an active key and binds custody invocation to tenant, key and evidence hash", async () => {
+  it("signs only an active key and verifies custody output against that tenant's public key", async () => {
+    const keyPair = await generateEphemeralEd25519KeyPair();
+    const publicKeyHex = await exportRawPublicKey(keyPair.publicKey);
+    const tenantKey = registerTenantKey({
+      tenantId: "tenant-a", keyId: "tenant-a-key-1", publicKeyHex,
+      createdAt: "2026-12-08T10:00:00.000Z"
+    });
     const calls: unknown[] = [];
     const service = createSignerService({
       authorizeServiceRequest: async () => true,
       registry: {
-        getActiveKey: async () => key,
-        getKey: async (tenantId, keyId) => tenantId === key.tenantId && keyId === key.keyId ? key : null
+        getActiveKey: async () => tenantKey,
+        getKey: async (tenantId, keyId) => tenantId === tenantKey.tenantId && keyId === tenantKey.keyId ? tenantKey : null
       },
       custody: {
-        sign: async (input) => { calls.push(input); return "cd".repeat(64); }
+        sign: async (input) => {
+          calls.push(input);
+          return signEvidenceHash(input.hash, keyPair.privateKey);
+        }
       }
     });
     const response = await service.fetch(request("/v1/sign", {
       tenantId: "tenant-a", keyId: "tenant-a-key-1", hash
     }));
     expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toEqual({
-      tenantId: "tenant-a", keyId: "tenant-a-key-1", algorithm: "Ed25519", signature: "cd".repeat(64)
+    const result = await response.json() as { tenantId: string; keyId: string; algorithm: string; signature: string };
+    expect(result).toMatchObject({
+      tenantId: "tenant-a", keyId: "tenant-a-key-1", algorithm: "Ed25519"
     });
+    await expect(verifyEvidenceSignature(
+      hash, result.signature, await importRawPublicKey(publicKeyHex)
+    )).resolves.toBe(true);
     expect(calls).toEqual([{ tenantId: "tenant-a", keyId: "tenant-a-key-1", hash }]);
   });
 
