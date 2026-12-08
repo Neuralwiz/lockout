@@ -6,7 +6,7 @@
 
 The verifier also requires an independently trusted checkpoint containing tenant id, stream id, record count, and head hash. A checkpoint copied only from the same untrusted export is not an independent trust anchor and cannot prevent coordinated truncation or rollback.
 
-The checkpoint should be published through a separate administrative or archival boundary (for example a customer-controlled transparency log or independently retained signed checkpoint). The current package validates the checkpoint fields; it does not yet publish or authenticate checkpoints.
+The Worker can now request publication from a separate `CHECKPOINT_SERVICE`, and `@lockout/verifier` can validate a `lockout-checkpoint/v1` Ed25519 signature with `verifyEvidenceBundleWithSignedCheckpoint`. The checkpoint signature uses its own `LOCKOUT:CHECKPOINT:V1` domain separator, separate from evidence signatures. The verifier receives evidence public keys and checkpoint public keys as distinct trust inputs. The checkpoint public keys must be distributed out-of-band (for example by the customer or an independently controlled trust directory); never trust a public key supplied only inside the export. The external checkpoint service must provide append-only, monotonic, idempotent publication and keep its signing key outside the Lockout edge Worker.
 
 ## Key lifecycle model
 
@@ -37,7 +37,7 @@ Real administrator authorization at the custody provider, managed KMS/HSM custod
 
 The edge Worker independently checks the tenant, key id, algorithm, and signature shape returned by the signer. Contract tests exercise unauthenticated calls, cross-tenant registry responses, malformed hashes, attempts to sign with verify-only keys, and cryptographically invalid custody output.
 
-The signer service core is integrated into the evidence Durable Object's local runtime path and backed by the durable tenant key registry. The registry supports atomic registration, rotation and revocation, with audit-chain verification. It is not exposed as a standalone public signer Worker. A real authenticated custody service, managed KMS/HSM adapter, key-administration workflow, dated trust snapshots, configured Cloudflare service bindings and staging deployment remain outstanding. Do not store tenant private keys in the general edge Worker or substitute an in-memory key map in production.
+The signer service core is integrated into the evidence Durable Object's local runtime path and backed by the durable tenant key registry. The registry supports atomic registration, rotation and revocation, with audit-chain verification. The Worker also has authenticated independent checkpoint publication and retrieval routes, while the verifier validates signed checkpoints against a separately trusted key set. A real authenticated custody service, managed KMS/HSM adapter, deployed independent checkpoint service, configured Cloudflare service bindings, independently distributed checkpoint public keys, dated evidence-key trust snapshots and staging deployment remain outstanding. Do not store tenant private keys in the general edge Worker or substitute an in-memory key map in production.
 
 ## Security semantics
 
