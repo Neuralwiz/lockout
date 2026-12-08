@@ -200,7 +200,7 @@ function createAdminKeyService(env: LockoutWorkerEnv): { fetch(request: Request)
         const response = await env.KEY_CUSTODY.fetch(new Request("https://custody.internal/v1/keys/create", {
           method: "POST",
           headers: { "content-type": "application/json", authorization: `Bearer ${env.KEY_CUSTODY_TOKEN}` },
-          body: JSON.stringify({ tenantId })
+          body: JSON.stringify({ tenantId, idempotencyKey })
         }));
         if (!response.ok) throw new Error("KEY_CUSTODY_UNAVAILABLE");
         const result: unknown = await response.json();
