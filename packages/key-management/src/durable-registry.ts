@@ -47,7 +47,7 @@ async function appendAudit(
   const head = await tx.get<AuditHead>("key:audit:head");
   const sequence = (head?.sequence ?? 0) + 1;
   const previousHash = head?.hash ?? null;
-  const body = { sequence, reasonFingerprint: null, ...input, previousHash };
+  const body = { sequence, ...input, reasonFingerprint: input.reasonFingerprint ?? null, previousHash };
   const hash = await sha256(new TextEncoder().encode(
     `LOCKOUT:KEY-AUDIT:V1${String.fromCharCode(0)}${canonicalize(jsonValue(body))}`
   ));
