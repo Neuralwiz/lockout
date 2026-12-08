@@ -37,7 +37,7 @@ export default defineConfig({
             return new Response(null, { status: 404 });
           }
           const input = await request.json() as { checkpoint: Record<string, unknown> };
-          const domain = new TextEncoder().encode("LOCKOUT:CHECKPOINT:V1\\0");
+          const domain = new TextEncoder().encode("LOCKOUT:CHECKPOINT:V1\0");
           const payload = new TextEncoder().encode(canonical(input.checkpoint));
           const bytes = new Uint8Array(domain.length + payload.length);
           bytes.set(domain);
