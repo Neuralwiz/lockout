@@ -88,9 +88,18 @@ async function seedRuntimeTenant(tenantId: string, publicKeyHex: string, keyId =
   });
   const draftResponse = await worker.fetch(new Request("https://lockout.test/v1/policies/drafts", {
     method: "POST", headers: adminHeaders("author"),
-    body: JSON.stringify({ releaseId: `integration-release-${tenantId}`, document })
+    body: JSON.stringify({ tenantId: "attacker-tenant", createdBy: "attacker", releaseId: `integration-release-${tenantId}`, document })
   }));
   if (draftResponse.status !== 201) throw new Error(`INTEGRATION_POLICY_DRAFT_FAILED_${draftResponse.status}`);
+  const createdDraft = await draftResponse.json() as { tenantId: string; createdBy: string };
+  if (createdDraft.tenantId !== tenantId || createdDraft.createdBy !== "integration-author") {
+    throw new Error("INTEGRATION_POLICY_PRINCIPAL_SPOOFING");
+  }
+  const selfApproval = await worker.fetch(new Request(
+    `https://lockout.test/v1/policies/releases/integration-release-${tenantId}/approve`,
+    { method: "POST", headers: adminHeaders("author"), body: "{}" }
+  ));
+  if (selfApproval.status !== 409) throw new Error("INTEGRATION_POLICY_SELF_APPROVAL_NOT_BLOCKED");
   const approveResponse = await worker.fetch(new Request(
     `https://lockout.test/v1/policies/releases/integration-release-${tenantId}/approve`,
     { method: "POST", headers: adminHeaders("reviewer"), body: "{}" }
