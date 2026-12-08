@@ -16,7 +16,7 @@ import type {
 
 function requireText(value: string, label: string): void {
   if (typeof value !== "string" || value.trim().length === 0 || value.length > 256) {
-    throw new TypeError(\`\${label} must be a non-empty string of at most 256 characters\`);
+    throw new TypeError(`${label} must be a non-empty string of at most 256 characters`);
   }
 }
 function toJson(value: unknown): JsonValue {
@@ -44,10 +44,10 @@ export class LockoutRuntime {
     requireText(request.policyId, "policyId");
 
     // Idempotency is based on the authenticated caller's intent, not the current
-    // policy version. A retry must return its original receipt even after policy
-    // publication changes or the policy/signer service becomes unavailable.
+    // policy version. A retry returns its original receipt after policy changes
+    // or an upstream policy/signer outage.
     const actorFingerprint = await sha256(new TextEncoder().encode(
-      \`LOCKOUT:IDEMPOTENCY-SUBJECT:V1\0\${principal.tenantId}\0\${principal.subjectId}\`
+      `LOCKOUT:IDEMPOTENCY-SUBJECT:V1\\0${principal.tenantId}\\0${principal.subjectId}`
     ));
     const requestHash = await sha256(new TextEncoder().encode(canonicalize(toJson({
       kind: "policy.decision.request",
@@ -138,7 +138,7 @@ export class LockoutRuntime {
     policyId: string, policyVersion: string, payload: RuntimeEvidencePayload
   ): Promise<{ evidence: import("@lockout/proof-core").EvidenceRecord }> {
     const actorFingerprint = await sha256(new TextEncoder().encode(
-      \`LOCKOUT:IDEMPOTENCY-SUBJECT:V1\0\${tenantId}\0\${subjectId}\`
+      `LOCKOUT:IDEMPOTENCY-SUBJECT:V1\\0${tenantId}\\0${subjectId}`
     ));
     const requestHash = await sha256(new TextEncoder().encode(canonicalize(toJson({
       tenantId, actorFingerprint, streamId, policyId, policyVersion, payload
