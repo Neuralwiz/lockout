@@ -23,11 +23,14 @@ A failed signature never reaches the commit transaction. A head race can cause a
 - `KEY_REGISTRIES` routes one object per tenant. It stores public-key metadata only. Registration, rotation, and revocation update key records, active-key pointer, and audit chain atomically. Private key material is never written to this registry.
 - Both audit chains include sequence, previous hash, actor, action, timestamp, and a content/public-key fingerprint. Read paths verify continuity and event hashes.
 
-The current Durable Object classes are storage adapters exposed by the Worker. The policy HTTP service is not yet wired to `POLICY_REGISTRIES`, and the signer HTTP service is not yet wired to `KEY_REGISTRIES`. Do not describe the end-to-end administration or signing service as production-ready until those routes and their authentication are implemented.
+The Worker now routes policy administration through authenticated `/v1/policies/*` endpoints into `POLICY_REGISTRIES`. Decision evaluation reads the same tenant registry directly. The signer core runs inside the evidence Durable Object, reads active key metadata from `KEY_REGISTRIES`, and delegates private-key operations to the external `KEY_CUSTODY` service binding. The custody signature is verified against the registered public key before an evidence record can be committed.
+
+The policy and signer paths are integrated in local workerd tests. Production still requires real AUTH_SERVICE admin-role enforcement, a managed KMS/HSM-backed KEY_CUSTODY service, configured service bindings/secrets, and staging verification.
 
 ## Remaining deployment requirements
 
-- Real Worker authentication and authorization middleware.
+- Real AUTH_SERVICE implementation for end-user and policy-admin principal contracts.
+- Managed KMS/HSM-backed KEY_CUSTODY service and its restricted service binding/secret.
 - Tenant/stream DO namespace routing and request-size limits.
 - A production key provider backed by managed key custody, rotation, and revocation.
 - R2 export/archive design with independent retention/checkpoints.
