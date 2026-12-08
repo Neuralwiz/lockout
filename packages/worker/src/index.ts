@@ -482,7 +482,7 @@ export default {
       )) {
         return json({ error: "UPSTREAM_INVALID_RESPONSE" }, 502);
       }
-      if (error instanceof Error && /SERVICE_UNAVAILABLE/.test(error.message)) {
+      if (error instanceof Error && /UNAVAILABLE/.test(error.message)) {
         return json({ error: "UPSTREAM_UNAVAILABLE" }, 503);
       }
       return json({ error: "INTERNAL_ERROR" }, 500);
