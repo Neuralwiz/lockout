@@ -196,19 +196,32 @@ export class LockoutEvidenceDurableObject extends DurableObject<LockoutWorkerEnv
         ));
         if (!keyResponse.ok) throw new Error("SIGNER_SERVICE_UNAVAILABLE");
         const keyValue: unknown = await keyResponse.json();
-        if (!isObject(keyValue)) throw new Error("INVALID_SIGNER_RESPONSE");
+        if (!isObject(keyValue)
+          || keyValue.tenantId !== tenantId
+          || keyValue.algorithm !== "Ed25519"
+          || keyValue.status !== "active") {
+          throw new Error("INVALID_SIGNER_RESPONSE");
+        }
         const keyId = text(keyValue.keyId, "signing_key_id");
         return {
           keyId,
           sign: async (hash: string) => {
+            if (!/^[0-9a-f]{64}$/.test(hash)) throw new Error("INVALID_SIGNING_HASH");
             const response = await this.env.SIGNER_SERVICE.fetch(new Request(
               "https://signer.internal/v1/sign",
               { method: "POST", headers, body: JSON.stringify({ tenantId, keyId, hash }) }
             ));
             if (!response.ok) throw new Error("SIGNER_SERVICE_UNAVAILABLE");
             const result: unknown = await response.json();
-            if (!isObject(result)) throw new Error("INVALID_SIGNER_RESPONSE");
-            return text(result.signature, "signature", 256);
+            if (!isObject(result)
+              || result.tenantId !== tenantId
+              || result.keyId !== keyId
+              || result.algorithm !== "Ed25519") {
+              throw new Error("INVALID_SIGNER_RESPONSE");
+            }
+            const signature = text(result.signature, "signature", 128);
+            if (!/^(?:[0-9a-f]{2}){64}$/i.test(signature)) throw new Error("INVALID_SIGNER_RESPONSE");
+            return signature.toLowerCase();
           }
         };
       }
