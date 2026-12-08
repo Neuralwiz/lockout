@@ -4,6 +4,14 @@ import type { SignedEvidenceCheckpoint } from "@lockout/proof-core";
 interface ServiceBinding {
   fetch(input: Request | string, init?: RequestInit): Promise<Response>;
 }
+interface DurableStorageLike {
+  get<T>(key: string): Promise<T | undefined>;
+  put<T>(key: string, value: T): Promise<void>;
+  transaction<T>(callback: (transaction: DurableStorageLike) => Promise<T>): Promise<T>;
+}
+interface DurableObjectStateLike {
+  readonly storage: DurableStorageLike;
+}
 interface DurableId {}
 interface DurableStub {
   publish(input: CheckpointInput): Promise<SignedEvidenceCheckpoint>;
@@ -100,12 +108,12 @@ async function registryName(tenantId: string, streamId: string): Promise<string>
   return `lockout-checkpoint-v1-${Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 }
 export class LockoutCheckpointRegistryDurableObject extends DurableObject<CheckpointServiceEnv> {
-  constructor(ctx: DurableObjectState, env: CheckpointServiceEnv) {
+  constructor(ctx: DurableObjectStateLike, env: CheckpointServiceEnv) {
     super(ctx, env);
   }
 
   async latest(): Promise<SignedEvidenceCheckpoint | null> {
-    return (await this.ctx.storage.get<SignedEvidenceCheckpoint>(STORAGE_KEY)) ?? null;
+    return (await (this.ctx.storage as DurableStorageLike).get<SignedEvidenceCheckpoint>(STORAGE_KEY)) ?? null;
   }
 
   async publish(input: CheckpointInput): Promise<SignedEvidenceCheckpoint> {
@@ -135,7 +143,7 @@ export class LockoutCheckpointRegistryDurableObject extends DurableObject<Checkp
         issuedAt: new Date().toISOString()
       };
       const signed = await this.sign(checkpoint);
-      const committed = await this.ctx.storage.transaction(async (transaction) => {
+      const committed = await (this.ctx.storage as DurableStorageLike).transaction(async (transaction) => {
         const current = await transaction.get<SignedEvidenceCheckpoint>(STORAGE_KEY);
         if (current) {
           const old = current.checkpoint;
@@ -224,6 +232,7 @@ export default {
         const latest = await stub.latest();
         return latest ? json(latest) : json({ error: "CHECKPOINT_NOT_FOUND" }, 404);
       }
+      if (!isCheckpointInput(input)) return json({ error: "INVALID_CHECKPOINT_INPUT" }, 400);
       return json(await stub.publish(input));
     } catch (error) {
       const message = error instanceof Error ? error.message : "CHECKPOINT_SERVICE_FAILURE";
