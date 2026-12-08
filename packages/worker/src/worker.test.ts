@@ -23,11 +23,9 @@ function makeEnv(capture: { principal?: unknown; objectName?: string; authorizat
   };
   return {
     AUTH_SERVICE: auth,
-    POLICY_SERVICE: binding(async () => Response.json({})),
-    SIGNER_SERVICE: binding(async () => Response.json({})),
+    KEY_CUSTODY: binding(async () => Response.json({ signature: "00".repeat(64) })),
     EVIDENCE_STREAMS: namespace,
-    POLICY_SERVICE_TOKEN: "test-policy-token",
-    SIGNER_SERVICE_TOKEN: "test-signer-token"
+    KEY_CUSTODY_TOKEN: "test-custody-token"
   } as unknown as LockoutWorkerEnv;
 }
 
