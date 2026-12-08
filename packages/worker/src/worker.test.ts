@@ -4,7 +4,7 @@ import worker, { type LockoutWorkerEnv } from "./index.js";
 function makeEnv(capture: { principal?: unknown; objectName?: string; authorization?: string }): LockoutWorkerEnv {
   const binding = (handler: (request: Request) => Promise<Response>) => ({ fetch: handler });
   const auth = binding(async (request) => {
-    capture.authorization = request.headers.get("authorization") ?? undefined;
+    capture.authorization = request.headers.get("authorization") ?? "";
     return Response.json({ tenantId: "tenant-from-auth", subjectId: "subject-1" });
   });
   const stub = {
