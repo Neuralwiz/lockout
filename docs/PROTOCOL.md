@@ -19,11 +19,11 @@ Each record contains:
 
 The canonical body excludes `hash` and `signature`. Hash input is:
 
-`UTF8("LOCKOUT:EVIDENCE:V1\\0") || UTF8(canonical-json(body))`
+`UTF8("LOCKOUT:EVIDENCE:V1\0") || UTF8(canonical-json(body))`
 
 Signature input is:
 
-`UTF8("LOCKOUT:SIGNATURE:V1\\0") || UTF8(hash-hex)`
+`UTF8("LOCKOUT:SIGNATURE:V1\0") || UTF8(hash-hex)`
 
 This is domain separation: a digest or signature from another protocol context must not be accepted as a Lockout evidence record.
 
