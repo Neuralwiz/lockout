@@ -1,0 +1,15 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "lockout-edge",
+  "main": "packages/worker/src/index.ts",
+  "compatibility_date": "2026-12-08",
+  "durable_objects": {
+    "bindings": [
+      { "name": "EVIDENCE_STREAMS", "class_name": "LockoutEvidenceDurableObject" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["LockoutEvidenceDurableObject"] }
+  ],
+  "observability": { "enabled": true }
+}
