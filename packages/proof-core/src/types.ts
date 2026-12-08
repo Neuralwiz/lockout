@@ -47,7 +47,10 @@ export type VerificationFailureCode =
   | "SIGNATURE_INVALID"
   | "CHECKPOINT_COUNT_MISMATCH"
   | "CHECKPOINT_HEAD_MISMATCH"
-  | "CHECKPOINT_SCOPE_MISMATCH";
+  | "CHECKPOINT_SCOPE_MISMATCH"
+  | "UNKNOWN_CHECKPOINT_KEY"
+  | "CHECKPOINT_SIGNATURE_INVALID"
+  | "CHECKPOINT_PROTOCOL_INVALID";
 
 export interface VerificationReport {
   readonly status: "verified" | "invalid";
@@ -61,3 +64,24 @@ export interface VerificationReport {
 }
 
 export type TrustedPublicKeys = ReadonlyMap<string, CryptoKey>;
+
+export interface EvidenceCheckpointBody {
+  readonly protocol: "lockout-checkpoint/v1";
+  readonly checkpointId: string;
+  readonly tenantId: string;
+  readonly streamId: string;
+  readonly recordCount: number;
+  readonly headHash: string;
+  readonly issuedAt: string;
+}
+
+export interface EvidenceCheckpointSignature {
+  readonly algorithm: "Ed25519";
+  readonly keyId: string;
+  readonly value: string;
+}
+
+export interface SignedEvidenceCheckpoint {
+  readonly checkpoint: EvidenceCheckpointBody;
+  readonly signature: EvidenceCheckpointSignature;
+}
