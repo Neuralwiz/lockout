@@ -4,6 +4,16 @@ import type { EvidenceHashSigner } from "@lockout/proof-core";
 import { LockoutRuntime } from "@lockout/runtime";
 import type { AuthenticatedPrincipal, DecisionRequest, EnforcementAcknowledgement } from "@lockout/runtime";
 import { DurableObjectEvidenceStore, type DurableObjectStorageLike } from "@lockout/runtime";
+import {
+  DurablePolicyReleaseRepository,
+  type PolicyDurableStorage
+} from "@lockout/policy-engine";
+import type { PolicyRelease, PolicyReleaseStatus } from "@lockout/policy-engine";
+import {
+  DurableTenantKeyRegistry,
+  type KeyDurableStorage,
+  type TenantKeyRecord
+} from "@lockout/key-management";
 
 interface ServiceBinding {
   fetch(input: Request | string, init?: RequestInit): Promise<Response>;
@@ -12,6 +22,7 @@ interface DurableObjectIdLike {}
 interface DurableObjectStubLike {
   decide(principal: AuthenticatedPrincipal, request: DecisionRequest): Promise<unknown>;
   acknowledgeEnforcement(principal: AuthenticatedPrincipal, request: EnforcementAcknowledgement): Promise<unknown>;
+  [method: string]: unknown;
 }
 interface DurableObjectNamespaceLike {
   idFromName(name: string): DurableObjectIdLike;
@@ -22,6 +33,8 @@ interface DurableObjectStateLike {
 }
 export interface LockoutWorkerEnv {
   readonly EVIDENCE_STREAMS: DurableObjectNamespaceLike;
+  readonly POLICY_REGISTRIES: DurableObjectNamespaceLike;
+  readonly KEY_REGISTRIES: DurableObjectNamespaceLike;
   readonly AUTH_SERVICE: ServiceBinding;
   readonly POLICY_SERVICE: ServiceBinding;
   readonly SIGNER_SERVICE: ServiceBinding;
@@ -141,6 +154,86 @@ function acknowledgementRequest(value: Record<string, unknown>): EnforcementAckn
     outcome,
     ...(value.integrationRef === undefined ? {} : { integrationRef: text(value.integrationRef, "integration_ref") })
   };
+}
+
+abstract class TenantScopedDurableObject extends DurableObject<LockoutWorkerEnv> {
+  protected async bindTenant(tenantId: string): Promise<void> {
+    if (!tenantId.trim() || tenantId.length > 256) throw new TypeError("INVALID_TENANT_ID");
+    await (this.ctx.storage as DurableObjectStorageLike).transaction(async (tx) => {
+      const current = await tx.get<string>("__lockout_tenant_scope");
+      if (current && current !== tenantId) throw new Error("DURABLE_OBJECT_SCOPE_MISMATCH");
+      if (!current) await tx.put("__lockout_tenant_scope", tenantId);
+    });
+  }
+}
+
+export class LockoutPolicyRegistryDurableObject extends TenantScopedDurableObject {
+  private repository(): DurablePolicyReleaseRepository {
+    return new DurablePolicyReleaseRepository(
+      this.ctx.storage as DurableObjectStorageLike & PolicyDurableStorage,
+      ""
+    );
+  }
+  async createDraft(release: PolicyRelease): Promise<boolean> {
+    await this.bindTenant(release.tenantId);
+    return new DurablePolicyReleaseRepository(
+      this.ctx.storage as DurableObjectStorageLike & PolicyDurableStorage, release.tenantId
+    ).create(release);
+  }
+  async getRelease(tenantId: string, releaseId: string): Promise<PolicyRelease | null> {
+    await this.bindTenant(tenantId);
+    return new DurablePolicyReleaseRepository(
+      this.ctx.storage as DurableObjectStorageLike & PolicyDurableStorage, tenantId
+    ).get(tenantId, releaseId);
+  }
+  async getPublishedPolicy(tenantId: string, policyId: string): Promise<PolicyRelease | null> {
+    await this.bindTenant(tenantId);
+    return new DurablePolicyReleaseRepository(
+      this.ctx.storage as DurableObjectStorageLike & PolicyDurableStorage, tenantId
+    ).getPublished(tenantId, policyId);
+  }
+  async transitionRelease(
+    tenantId: string, releaseId: string, expectedStatus: PolicyReleaseStatus,
+    next: PolicyRelease, actorId: string
+  ): Promise<boolean> {
+    await this.bindTenant(tenantId);
+    return new DurablePolicyReleaseRepository(
+      this.ctx.storage as DurableObjectStorageLike & PolicyDurableStorage, tenantId
+    ).transition(tenantId, releaseId, expectedStatus, next, actorId);
+  }
+}
+
+export class LockoutKeyRegistryDurableObject extends TenantScopedDurableObject {
+  private registry(tenantId: string): DurableTenantKeyRegistry {
+    return new DurableTenantKeyRegistry(
+      this.ctx.storage as DurableObjectStorageLike & KeyDurableStorage, tenantId
+    );
+  }
+  async getActiveKey(tenantId: string): Promise<TenantKeyRecord | null> {
+    await this.bindTenant(tenantId);
+    return this.registry(tenantId).getActiveKey(tenantId);
+  }
+  async getKey(tenantId: string, keyId: string): Promise<TenantKeyRecord | null> {
+    await this.bindTenant(tenantId);
+    return this.registry(tenantId).getKey(tenantId, keyId);
+  }
+  async registerKey(record: TenantKeyRecord, actorId: string): Promise<boolean> {
+    await this.bindTenant(record.tenantId);
+    return this.registry(record.tenantId).register(record, actorId);
+  }
+  async rotateKey(input: {
+    tenantId: string; currentKeyId: string; next: TenantKeyRecord;
+    changedAt: string; actorId: string;
+  }): Promise<boolean> {
+    await this.bindTenant(input.tenantId);
+    return this.registry(input.tenantId).rotate(input);
+  }
+  async revokeKey(input: {
+    tenantId: string; keyId: string; revokedAt: string; reason: string; actorId: string;
+  }): Promise<boolean> {
+    await this.bindTenant(input.tenantId);
+    return this.registry(input.tenantId).revoke(input);
+  }
 }
 
 export class LockoutEvidenceDurableObject extends DurableObject<LockoutWorkerEnv> {
