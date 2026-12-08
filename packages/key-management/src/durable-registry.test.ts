@@ -43,6 +43,17 @@ describe("durable tenant key registry", () => {
     ]);
   });
 
+  it("rejects malformed public key records at the durable boundary", async () => {
+    const storage = new MemoryDurableStorage();
+    const registry = new DurableTenantKeyRegistry(storage, "tenant-a");
+    await expect(registry.register({
+      ...key("bad-key", "11"),
+      publicKeyHex: "11".repeat(31)
+    }, "security-admin")).rejects.toThrow("Ed25519 public key must be 32 bytes");
+    expect(await registry.getActiveKey("tenant-a")).toBeNull();
+    expect(await registry.listAudit("tenant-a")).toEqual([]);
+  });
+
   it("rotates active key and retains the previous public key as verify-only atomically", async () => {
     const storage = new MemoryDurableStorage();
     const registry = new DurableTenantKeyRegistry(storage, "tenant-a");
