@@ -12,27 +12,33 @@ function toHex(bytes: Uint8Array): string {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+const signerPublicKey = toHex(new Uint8Array(await webcrypto.subtle.exportKey("raw", signerKeys.publicKey)));
+
 export default defineConfig({
   plugins: [
     cloudflareTest({
       wrangler: { configPath: "./wrangler.jsonc" },
       miniflare: {
+        bindings: {
+          POLICY_SERVICE_TOKEN: "integration-policy-token",
+          SIGNER_SERVICE_TOKEN: "integration-signer-token",
+          TEST_SIGNER_PUBLIC_KEY: signerPublicKey
+        },
         serviceBindings: {
           AUTH_SERVICE: async (request: Request) => {
             if (request.headers.get("authorization") !== "Bearer integration-user-token") {
               return new Response(null, { status: 401 });
             }
-            return Response.json({
-              tenantId: "integration-tenant",
-              subjectId: "integration-subject"
-            });
+            const tenantId = request.headers.get("authorization") === "Bearer integration-tenant-b-token"
+              ? "integration-tenant-b" : "integration-tenant";
+            return Response.json({ tenantId, subjectId: "integration-subject" });
           },
           POLICY_SERVICE: async (request: Request) => {
             if (request.headers.get("authorization") !== "Bearer integration-policy-token") {
               return new Response(null, { status: 401 });
             }
             const input = await request.json() as { tenantId: string; policyId: string };
-            if (input.tenantId !== "integration-tenant" || input.policyId !== "integration-policy") {
+            if (!input.tenantId || input.policyId !== "integration-policy") {
               return new Response(null, { status: 404 });
             }
             return Response.json({
@@ -62,16 +68,16 @@ export default defineConfig({
             const url = new URL(request.url);
             if (url.pathname === "/v1/active-key") {
               const input = await request.json() as { tenantId: string };
-              if (input.tenantId !== "integration-tenant") return new Response(null, { status: 403 });
-              return Response.json({ keyId: "integration-ed25519-v1" });
+              if (!input.tenantId) return new Response(null, { status: 403 });
+              return Response.json({ keyId: `${input.tenantId}-ed25519-v1` });
             }
             if (url.pathname === "/v1/sign") {
               const input = await request.json() as { tenantId: string; keyId: string; hash: string };
-              if (input.tenantId !== "integration-tenant" || input.keyId !== "integration-ed25519-v1"
+              if (!input.tenantId || input.keyId !== `${input.tenantId}-ed25519-v1`
                 || !/^[0-9a-f]{64}$/.test(input.hash)) {
                 return new Response(null, { status: 403 });
               }
-              const domain = new TextEncoder().encode("LOCKOUT:SIGNATURE:V1\\0");
+              const domain = new TextEncoder().encode("LOCKOUT:SIGNATURE:V1\0");
               const message = new TextEncoder().encode(input.hash);
               const payload = new Uint8Array(domain.length + message.length);
               payload.set(domain);
