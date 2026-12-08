@@ -68,7 +68,11 @@ export default defineConfig({
           AUTH_SERVICE: async (request: Request) => {
             const authorization = request.headers.get("authorization");
             const adminMatch = authorization?.match(/^Bearer (.+)-policy-(author|reviewer|publisher)$/);
+            const keyAdminMatch = authorization?.match(/^Bearer (.+)-key-admin$/);
             if (new URL(request.url).pathname === "/v1/admin-principal") {
+              if (keyAdminMatch) return Response.json({
+                tenantId: keyAdminMatch[1], actorId: "integration-key-admin", roles: ["key:admin"]
+              });
               if (!adminMatch) return new Response(null, { status: 401 });
               return Response.json({
                 tenantId: adminMatch[1],
@@ -91,7 +95,30 @@ export default defineConfig({
             if (request.headers.get("authorization") !== "Bearer integration-custody-token") {
               return new Response(null, { status: 401 });
             }
-            if (new URL(request.url).pathname !== "/v1/sign") return new Response(null, { status: 404 });
+            const path = new URL(request.url).pathname;
+            if (path === "/v1/keys/create") {
+              const input = await request.json() as { tenantId: string; idempotencyKey: string };
+              const operation = `${input.tenantId}:${input.idempotencyKey}`;
+              let keyId = custodyIdempotency.get(operation);
+              if (!keyId) {
+                keyId = `custody-${input.tenantId}-${input.idempotencyKey}`;
+                const pair = await webcrypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]) as CryptoKeyPair;
+                custodyKeys.set(keyId, pair);
+                custodyIdempotency.set(operation, keyId);
+              }
+              const pair = custodyKeys.get(keyId);
+              if (!pair) return new Response(null, { status: 410 });
+              return Response.json({
+                tenantId: input.tenantId, keyId, algorithm: "Ed25519",
+                publicKeyHex: toHex(new Uint8Array(await webcrypto.subtle.exportKey("raw", pair.publicKey)))
+              });
+            }
+            if (path === "/v1/keys/revoke") {
+              const input = await request.json() as { tenantId: string; keyId: string };
+              custodyKeys.delete(input.keyId);
+              return Response.json({ revoked: true });
+            }
+            if (path !== "/v1/sign") return new Response(null, { status: 404 });
             const input = await request.json() as { tenantId: string; keyId: string; hash: string };
             if (!input.tenantId || !/^[0-9a-f]{64}$/.test(input.hash)) {
               return new Response(null, { status: 400 });
