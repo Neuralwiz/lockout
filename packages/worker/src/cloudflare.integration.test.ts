@@ -83,22 +83,25 @@ async function seedRuntimeTenant(tenantId: string, publicKeyHex: string, keyId =
       effect: "allow" as const, reasonCode: "ADULT_CHAT_ALLOWED"
     }]
   };
-  const existingPolicy = await policyRegistry.getPublishedPolicy(tenantId, "integration-policy");
-  if (!existingPolicy) {
-    const draft = await createPolicyDraft({
-      tenantId, releaseId: `integration-release-${tenantId}`, document,
-      createdBy: "integration-policy-author", createdAt: "2026-12-08T10:00:00.000Z"
-    });
-    if (!await policyRegistry.createDraft(draft)) throw new Error("INTEGRATION_POLICY_DRAFT_ALREADY_EXISTS");
-    const approved = await approvePolicyRelease(draft, "integration-independent-reviewer", "2026-12-08T10:01:00.000Z");
-    if (!await policyRegistry.transitionRelease(
-      tenantId, draft.releaseId, "draft", approved, "integration-independent-reviewer"
-    )) throw new Error("INTEGRATION_POLICY_APPROVAL_FAILED");
-    const published = await publishPolicyRelease(approved, "2026-12-08T10:02:00.000Z");
-    if (!await policyRegistry.transitionRelease(
-      tenantId, draft.releaseId, "approved", published, "integration-policy-publisher"
-    )) throw new Error("INTEGRATION_POLICY_PUBLISH_FAILED");
-  }
+  const adminHeaders = (actor: "author" | "reviewer" | "publisher") => ({
+    authorization: `Bearer ${tenantId}-policy-${actor}`,
+    "content-type": "application/json"
+  });
+  const draftResponse = await worker.fetch(new Request("https://lockout.test/v1/policies/drafts", {
+    method: "POST", headers: adminHeaders("author"),
+    body: JSON.stringify({ releaseId: `integration-release-${tenantId}`, document })
+  }));
+  if (draftResponse.status !== 201) throw new Error(`INTEGRATION_POLICY_DRAFT_FAILED_${draftResponse.status}`);
+  const approveResponse = await worker.fetch(new Request(
+    `https://lockout.test/v1/policies/releases/integration-release-${tenantId}/approve`,
+    { method: "POST", headers: adminHeaders("reviewer"), body: "{}" }
+  ));
+  if (!approveResponse.ok) throw new Error(`INTEGRATION_POLICY_APPROVAL_FAILED_${approveResponse.status}`);
+  const publishResponse = await worker.fetch(new Request(
+    `https://lockout.test/v1/policies/releases/integration-release-${tenantId}/publish`,
+    { method: "POST", headers: adminHeaders("publisher"), body: "{}" }
+  ));
+  if (!publishResponse.ok) throw new Error(`INTEGRATION_POLICY_PUBLISH_FAILED_${publishResponse.status}`);
   const existingKey = await keyRegistry.getActiveKey(tenantId);
   if (!existingKey) {
     const key = registerTenantKey({
