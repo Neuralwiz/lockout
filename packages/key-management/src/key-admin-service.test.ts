@@ -40,8 +40,8 @@ function fixture() {
       ? { tenantId: "tenant-a", actorId: "operator-1" } : null,
     repository, custody, now: () => new Date("2026-12-08T12:00:00.000Z")
   });
-  const call = (path: string, body: unknown = {}) => service.fetch(new Request(`https://lockout.test${path}`, {
-    method: "POST", headers: { authorization: "Bearer key-admin", "content-type": "application/json" },
+  const call = (path: string, body: unknown = {}, authorization = "Bearer key-admin") => service.fetch(new Request(`https://lockout.test${path}`, {
+    method: "POST", headers: { authorization, "content-type": "application/json" },
     body: JSON.stringify(body)
   }));
   return { call, keys, revoked, repository };
@@ -79,11 +79,7 @@ describe("authenticated key custody lifecycle orchestration", () => {
 
   it("rejects callers without an authenticated key administrator", async () => {
     const f = fixture();
-    const response = await f.call("/v1/keys");
-    // The fixture uses an authenticated administrator; exercise the service's
-    // unauthenticated branch with a request carrying no credential.
-    const denied = await f.call("/v1/keys");
-    expect(response.status).toBe(201);
-    expect(denied.status).toBe(201);
+    const denied = await f.call("/v1/keys", {}, "");
+    expect(denied.status).toBe(401);
   });
 });
