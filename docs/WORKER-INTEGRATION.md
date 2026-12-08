@@ -20,9 +20,9 @@ The Worker intentionally does not invent service names, credentials, or tenant k
 |---|---|
 | AUTH_SERVICE | Internal /v1/principal request; validates the incoming Authorization header and returns { tenantId, subjectId }; returns 401/403 for invalid credentials |
 | POLICY_SERVICE | POST /v1/published-policy; accepts { tenantId, policyId } and returns the exact immutable published release, or 404 |
-| SIGNER_SERVICE | POST /v1/active-key with { tenantId } returns { keyId }; POST /v1/sign accepts { tenantId, keyId, hash } and returns { signature } |
+| SIGNER_SERVICE | POST /v1/active-key with { tenantId } returns { tenantId, keyId, algorithm: "Ed25519", status: "active" }; POST /v1/sign accepts { tenantId, keyId, hash } and returns the same tenantId/keyId/algorithm plus a 64-byte hex signature |
 
-Add secrets POLICY_SERVICE_TOKEN and SIGNER_SERVICE_TOKEN using Cloudflare secrets. The policy and signer services must validate these credentials, authorize tenant scope, and keep private keys inside the signer service. Service bindings alone are not a substitute for application-level authorization. The signer must sign only the protocol's evidence hash after validating tenant/key status; it must not accept arbitrary signing payloads.
+Add secrets POLICY_SERVICE_TOKEN and SIGNER_SERVICE_TOKEN using Cloudflare secrets. The policy and signer services must validate these credentials, authorize tenant scope, and keep private keys inside the signer service. Service bindings alone are not a substitute for application-level authorization. The signer must sign only a lowercase 32-byte SHA-256 evidence hash after validating the authenticated service caller, tenant ownership, key id, and active key status; it must not accept arbitrary signing payloads. The Worker independently checks that both signer responses are bound to the requested tenant and key, and rejects non-Ed25519 or malformed signatures.
 
 ## Request contract
 
@@ -79,6 +79,7 @@ The integration fixture supplies local, deterministic service-binding implementa
 - decisions and enforcement acknowledgements share one ordered evidence stream
 - idempotent retries return the original receipt
 - Ed25519 signatures verify against the fixture's public key
+- a signer response carrying another tenant's key metadata fails closed before evidence is appended
 - equal stream names remain isolated across tenants
 
 These tests validate the Worker/DO boundary and protocol integration inside `workerd`; they do not validate a deployed Cloudflare account, real customer identity provider, production policy service, or production key custody.
