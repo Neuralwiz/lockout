@@ -1,4 +1,7 @@
 import { canonicalize, sha256, type JsonValue } from "@lockout/proof-core";
+import {
+  approvePolicyRelease, fingerprintPolicy, publishPolicyRelease, retirePolicyRelease
+} from "./lifecycle.js";
 import type { PolicyRelease, PolicyReleaseStatus } from "./lifecycle.js";
 import type { PolicyReleaseRepository } from "./policy-service.js";
 
@@ -63,6 +66,12 @@ export class DurablePolicyReleaseRepository implements PolicyReleaseRepository {
 
   async create(release: PolicyRelease): Promise<boolean> {
     this.assertTenant(release.tenantId);
+    if (release.status !== "draft" || release.approval !== null
+      || release.publishedAt !== null || release.retiredAt !== null
+      || !release.releaseId.trim() || !release.createdBy.trim()
+      || await fingerprintPolicy(release.document) !== release.contentHash) {
+      throw new Error("POLICY_DRAFT_INVALID");
+    }
     return this.storage.transaction(async (tx) => {
       const key = this.releaseKey(release.releaseId);
       if (await tx.get<PolicyRelease>(key)) return false;
@@ -103,9 +112,25 @@ export class DurablePolicyReleaseRepository implements PolicyReleaseRepository {
       const key = this.releaseKey(releaseId);
       const current = await tx.get<PolicyRelease>(key);
       if (!current || current.status !== expectedStatus) return false;
-      if (current.contentHash !== next.contentHash || current.document.policyId !== next.document.policyId) {
+      if (current.contentHash !== next.contentHash || current.document.policyId !== next.document.policyId
+        || await fingerprintPolicy(current.document) !== current.contentHash) {
         throw new Error("POLICY_RELEASE_IMMUTABLE_FIELDS_CHANGED");
       }
+      let validated: PolicyRelease;
+      try {
+        if (expectedStatus === "draft" && next.status === "approved" && next.approval) {
+          validated = await approvePolicyRelease(current, actorId, next.approval.approvedAt);
+        } else if (expectedStatus === "approved" && next.status === "published" && next.publishedAt) {
+          validated = await publishPolicyRelease(current, next.publishedAt);
+        } else if (expectedStatus === "published" && next.status === "retired" && next.retiredAt) {
+          validated = retirePolicyRelease(current, next.retiredAt);
+        } else {
+          return false;
+        }
+      } catch {
+        return false;
+      }
+      if (canonicalize(jsonValue(validated)) !== canonicalize(jsonValue(next))) return false;
       const policyId = current.document.policyId;
       if (next.status === "published") {
         const activeRelease = await tx.get<string>(this.activeKey(policyId));
