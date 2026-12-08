@@ -1,3 +1,4 @@
+import { DurableObject } from "cloudflare:workers";
 import type { PolicyContext, PolicyRelease } from "@lockout/policy-engine";
 import type { EvidenceHashSigner } from "@lockout/proof-core";
 import { LockoutRuntime } from "@lockout/runtime";
@@ -138,11 +139,13 @@ function acknowledgementRequest(value: Record<string, unknown>): EnforcementAckn
   };
 }
 
-export class LockoutEvidenceDurableObject {
-  constructor(private readonly state: DurableObjectStateLike, private readonly env: LockoutWorkerEnv) {}
+export class LockoutEvidenceDurableObject extends DurableObject<LockoutWorkerEnv> {
+  constructor(ctx: DurableObjectStateLike, env: LockoutWorkerEnv) {
+    super(ctx, env);
+  }
 
   private async bindScope(tenantId: string, streamId: string): Promise<void> {
-    await this.state.storage.transaction(async (tx) => {
+    await (this.ctx.storage as DurableObjectStorageLike).transaction(async (tx) => {
       const current = await tx.get<{ tenantId: string; streamId: string }>("__lockout_scope");
       if (current && (current.tenantId !== tenantId || current.streamId !== streamId)) {
         throw new Error("DURABLE_OBJECT_SCOPE_MISMATCH");
@@ -206,7 +209,7 @@ export class LockoutEvidenceDurableObject {
         };
       }
     };
-    const store = new DurableObjectEvidenceStore(this.state.storage, tenantId, streamId);
+    const store = new DurableObjectEvidenceStore(this.ctx.storage as DurableObjectStorageLike, tenantId, streamId);
     return new LockoutRuntime(policies, keys, store);
   }
 
