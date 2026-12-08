@@ -90,8 +90,8 @@ describe("Cloudflare Workers integration", () => {
       "mismatched-signer-key",
       "mismatched-signer-events"
     ));
-    expect(response.status).toBe(500);
-    await expect(response.json()).resolves.toEqual({ error: "INTERNAL_ERROR" });
+    expect(response.status).toBe(502);
+    await expect(response.json()).resolves.toEqual({ error: "UPSTREAM_INVALID_RESPONSE" });
   });
 
   it("keeps identical stream names isolated across authenticated tenants", async () => {
