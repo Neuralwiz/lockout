@@ -29,6 +29,19 @@ Decision evaluation now reads the exact published policy directly from the tenan
 
 Configure `AUTH_SERVICE` and `KEY_CUSTODY` as Cloudflare service bindings using the actual deployed Worker service names, and configure `KEY_CUSTODY_TOKEN` as a secret. Do not substitute an in-memory production key map, store private key bytes in the edge Worker, or expose the internal signer core as a customer-facing route. Service bindings alone are not a substitute for application-level authorization.
 
+
+## Authenticated key lifecycle API
+
+Key lifecycle orchestration is exposed only to administrators whose trusted `AUTH_SERVICE /v1/admin-principal` response includes `key:admin`:
+
+- `POST /v1/keys` with `{ "idempotencyKey": "..." }` creates a tenant-bound key in custody and then atomically registers its public metadata.
+- `POST /v1/keys/:keyId/rotate` with an idempotency key creates the replacement key in custody, then atomically changes the active registry pointer. The previous key becomes `verify_only` so historical evidence remains verifiable.
+- `POST /v1/keys/:keyId/revoke` with `{ "reason": "..." }` removes registry trust first, causing new signing to fail closed, and then revokes the key in custody. A custody outage returns 503; retrying the same revoke is safe.
+
+The custody service must additionally implement `POST /v1/keys/create` with `{ tenantId, idempotencyKey }`, returning `{ tenantId, keyId, algorithm: "Ed25519", publicKeyHex }`, and `POST /v1/keys/revoke` with `{ tenantId, keyId }`. Creation must be idempotent for the same tenant and idempotency key. Revocation must be idempotent. It must generate non-exportable private keys, return only the raw public key, enforce tenant/key scope, and reject signing for revoked keys. The Worker never receives private-key bytes.
+
+The registry transition is the source of truth for which key may sign. If a replacement key is created but cannot be activated, the Worker attempts to revoke that unused custody key. These routes orchestrate a custody provider; they do not themselves implement or prove a managed KMS/HSM.
+
 ## Request contract
 
 
