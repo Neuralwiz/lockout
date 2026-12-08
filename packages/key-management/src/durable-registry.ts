@@ -73,7 +73,7 @@ export class DurableTenantKeyRegistry implements SignerKeyRegistry {
     const keyId = await this.storage.get<string>("key:active");
     if (!keyId) return null;
     const record = await this.storage.get<TenantKeyRecord>(keyRecordKey(keyId));
-    if (!record || record.tenantId !== tenantId || record.status !== "active") {
+    if (!record || record.tenantId !== tenantId || record.keyId !== keyId || record.status !== "active") {
       throw new Error("KEY_REGISTRY_ACTIVE_POINTER_INVALID");
     }
     return record;
