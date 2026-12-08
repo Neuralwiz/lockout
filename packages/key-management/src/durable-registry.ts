@@ -42,7 +42,7 @@ async function fingerprint(publicKeyHex: string): Promise<string> {
 }
 async function appendAudit(
   tx: TransactionLike,
-  input: Omit<KeyAuditEvent, "sequence" | "previousHash" | "hash">
+  input: Omit<KeyAuditEvent, "sequence" | "previousHash" | "hash" | "reasonFingerprint"> & { reasonFingerprint?: string | null }
 ): Promise<KeyAuditEvent> {
   const head = await tx.get<AuditHead>("key:audit:head");
   const sequence = (head?.sequence ?? 0) + 1;
