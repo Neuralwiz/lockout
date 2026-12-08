@@ -82,7 +82,7 @@ export function createKeyAdminService(dependencies: KeyAdminDependencies): { fet
             if (!registered) await dependencies.custody.revokeKey(principal.tenantId, key.keyId);
           }
           if (!registered) throw new Error("KEY_CONFLICT");
-          return json({ keyId: key.keyId, algorithm: key.algorithm, status: key.status, publicKeyFingerprintOnly: true }, 201);
+          return json({ keyId: key.keyId, algorithm: key.algorithm, status: key.status, status: key.status }, 201);
         }
         const match = url.pathname.match(/^\/v1\/keys\/([^/]+)\/(rotate|revoke)$/);
         if (!match) return json({ error: "NOT_FOUND" }, 404);
