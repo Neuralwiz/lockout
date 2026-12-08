@@ -16,7 +16,7 @@ The service derives the Durable Object identity from the tenant and stream, pers
 - higher counts can advance the stream;
 - storage compare-and-commit retries if concurrent requests race.
 
-Checkpoint signing is delegated to a separate `CHECKPOINT_CUSTODY` service binding. The custody endpoint contract is `POST /v1/checkpoints/sign` with `{ checkpoint }`, returning `{ keyId, signature }`. The custody service must canonicalize the checkpoint using the Lockout canonical JSON profile and sign the bytes prefixed with `LOCKOUT:CHECKPOINT:V1\\0` using Ed25519. The returned key id must match `CHECKPOINT_SIGNING_KEY_ID`.
+Checkpoint signing is delegated to a separate `CHECKPOINT_CUSTODY` service binding. The custody endpoint contract is `POST /v1/checkpoints/sign` with `{ checkpoint }`, returning `{ keyId, signature }`. The custody service must canonicalize the checkpoint using the Lockout canonical JSON profile and sign the bytes prefixed with `LOCKOUT:CHECKPOINT:V1\0` using Ed25519. The returned key id must match `CHECKPOINT_SIGNING_KEY_ID`.
 
 ## Required secrets and bindings
 
