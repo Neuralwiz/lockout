@@ -117,10 +117,10 @@ export async function verifyEvidenceBundleWithSignedCheckpoint(
 ): Promise<VerificationReport> {
   const bundle = parseEvidenceBundle(bundleInput);
   const anchor = await verifySignedEvidenceCheckpoint(signedCheckpointInput, trustedCheckpointKeys);
-  if (!anchor.valid) return {
-    status: "invalid", recordsChecked: 0, headHash: null,
-    failure: anchor.failure
-  };
+  if (!anchor.valid) return invalid(
+    anchor.failure?.code ?? "CHECKPOINT_PROTOCOL_INVALID",
+    anchor.failure?.message ?? "Signed checkpoint verification failed."
+  );
   const checkpoint = anchor.checkpoint;
   if (checkpoint.tenantId !== bundle.tenantId || checkpoint.streamId !== bundle.streamId) {
     return invalid("CHECKPOINT_SCOPE_MISMATCH", "Signed checkpoint scope differs from the evidence bundle.");
