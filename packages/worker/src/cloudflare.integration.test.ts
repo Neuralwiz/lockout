@@ -84,6 +84,16 @@ describe("Cloudflare Workers integration", () => {
     expect(acknowledgement.evidence.tenantId).toBe("integration-tenant");
   });
 
+  it("fails closed when the signer returns key metadata for a different tenant", async () => {
+    const response = await worker.fetch(decisionRequest(
+      "Bearer integration-mismatch-signer-token",
+      "mismatched-signer-key",
+      "mismatched-signer-events"
+    ));
+    expect(response.status).toBe(500);
+    await expect(response.json()).resolves.toEqual({ error: "INTERNAL_ERROR" });
+  });
+
   it("keeps identical stream names isolated across authenticated tenants", async () => {
     const aResponse = await worker.fetch(decisionRequest("Bearer integration-user-token", "tenant-isolation-key", "tenant-isolation-events"));
     const bResponse = await worker.fetch(decisionRequest("Bearer integration-tenant-b-token", "tenant-isolation-key", "tenant-isolation-events"));
