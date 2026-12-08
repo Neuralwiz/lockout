@@ -1,7 +1,6 @@
 import { webcrypto } from "node:crypto";
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
-import { fingerprintPolicy } from "./packages/policy-engine/src/lifecycle.js";
 
 const signerKeys = new Map<string, CryptoKeyPair>();
 for (const tenantId of ["integration-tenant", "integration-tenant-b"]) {
@@ -35,7 +34,23 @@ const integrationPolicy = {
     reasonCode: "ADULT_CHAT_ALLOWED"
   }]
 };
-const integrationPolicyHash = await fingerprintPolicy(integrationPolicy);
+function canonicalFixture(value: unknown): string {
+  if (value === null || typeof value === "string" || typeof value === "boolean" || typeof value === "number") {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) return `[${value.map(canonicalFixture).join(",")}]`;
+  if (typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${canonicalFixture(record[key])}`).join(",")}}`;
+  }
+  throw new TypeError("Invalid fixture JSON value");
+}
+const policyBytes = new TextEncoder().encode(
+  `LOCKOUT:POLICY:V1\\0${canonicalFixture(integrationPolicy)}`
+);
+const integrationPolicyHash = toHex(new Uint8Array(
+  await webcrypto.subtle.digest("SHA-256", policyBytes)
+));
 
 export default defineConfig({
   plugins: [
