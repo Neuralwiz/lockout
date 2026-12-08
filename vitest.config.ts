@@ -2,17 +2,23 @@ import { webcrypto } from "node:crypto";
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
 
-const signerKeys = await webcrypto.subtle.generateKey(
-  { name: "Ed25519" },
-  true,
-  ["sign", "verify"]
-) as CryptoKeyPair;
+const signerKeys = new Map<string, CryptoKeyPair>();
+for (const tenantId of ["integration-tenant", "integration-tenant-b"]) {
+  signerKeys.set(tenantId, await webcrypto.subtle.generateKey(
+    { name: "Ed25519" },
+    true,
+    ["sign", "verify"]
+  ) as CryptoKeyPair);
+}
 
 function toHex(bytes: Uint8Array): string {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-const signerPublicKey = toHex(new Uint8Array(await webcrypto.subtle.exportKey("raw", signerKeys.publicKey)));
+const signerPublicKeys = new Map<string, string>();
+for (const [tenantId, keyPair] of signerKeys) {
+  signerPublicKeys.set(tenantId, toHex(new Uint8Array(await webcrypto.subtle.exportKey("raw", keyPair.publicKey))));
+}
 
 export default defineConfig({
   plugins: [
@@ -22,7 +28,8 @@ export default defineConfig({
         bindings: {
           POLICY_SERVICE_TOKEN: "integration-policy-token",
           SIGNER_SERVICE_TOKEN: "integration-signer-token",
-          TEST_SIGNER_PUBLIC_KEY: signerPublicKey
+          TEST_SIGNER_PUBLIC_KEY_A: signerPublicKeys.get("integration-tenant")!,
+          TEST_SIGNER_PUBLIC_KEY_B: signerPublicKeys.get("integration-tenant-b")!
         },
         serviceBindings: {
           AUTH_SERVICE: async (request: Request) => {
@@ -84,9 +91,11 @@ export default defineConfig({
               const payload = new Uint8Array(domain.length + message.length);
               payload.set(domain);
               payload.set(message, domain.length);
+              const tenantKeyPair = signerKeys.get(input.tenantId);
+              if (!tenantKeyPair) return new Response(null, { status: 403 });
               const signature = await webcrypto.subtle.sign(
                 { name: "Ed25519" },
-                signerKeys.privateKey,
+                tenantKeyPair.privateKey,
                 payload
               );
               return Response.json({ signature: toHex(new Uint8Array(signature)) });
