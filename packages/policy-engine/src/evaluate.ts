@@ -10,8 +10,9 @@ function validatePolicy(policy: PolicyDocument): void {
   if (!EFFECTS.has(policy.defaultEffect)) throw new TypeError("Policy default effect must be allow or deny");
   if (!Array.isArray(policy.rules)) throw new TypeError("Policy rules must be an array");
 
+  const rules = policy.rules as readonly PolicyRule[];
   const ids = new Set<string>();
-  for (const rule of policy.rules) {
+  for (const rule of rules) {
     if (!rule.id?.trim() || ids.has(rule.id)) throw new TypeError("Policy rule ids must be non-empty and unique");
     ids.add(rule.id);
     if (!Number.isSafeInteger(rule.priority)) throw new TypeError(`Rule '${rule.id}' priority must be an integer`);
