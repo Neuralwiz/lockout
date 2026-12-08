@@ -3,7 +3,7 @@ import {
   canonicalize,
   createEvidenceRecord,
   exportRawPublicKey,
-  generateEd25519KeyPair,
+  generateEphemeralEd25519KeyPair,
   importRawPublicKey,
   verifyEvidenceChain,
   type EvidenceInput
@@ -34,7 +34,7 @@ describe("canonicalize", () => {
 
 describe("signed evidence chain", () => {
   it("creates and independently verifies a two-record Ed25519 chain", async () => {
-    const pair = await generateEd25519KeyPair();
+    const pair = await generateEphemeralEd25519KeyPair();
     const publicHex = await exportRawPublicKey(pair.publicKey);
     const publicKey = await importRawPublicKey(publicHex);
     const first = await createEvidenceRecord(event(), {
@@ -50,7 +50,7 @@ describe("signed evidence chain", () => {
   });
 
   it("detects payload tampering", async () => {
-    const pair = await generateEd25519KeyPair();
+    const pair = await generateEphemeralEd25519KeyPair();
     const record = await createEvidenceRecord(event(), {
       sequence: 1, previousHash: null, keyId: "key-a", privateKey: pair.privateKey
     });
@@ -61,7 +61,7 @@ describe("signed evidence chain", () => {
   });
 
   it("rejects gaps and untrusted signing keys", async () => {
-    const pair = await generateEd25519KeyPair();
+    const pair = await generateEphemeralEd25519KeyPair();
     const record = await createEvidenceRecord(event(), {
       sequence: 2, previousHash: null, keyId: "key-a", privateKey: pair.privateKey
     });
