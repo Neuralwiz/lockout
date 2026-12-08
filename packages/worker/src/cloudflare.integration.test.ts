@@ -43,6 +43,7 @@ interface RegistryNamespace {
 const testEnv = env as unknown as {
   TEST_SIGNER_PUBLIC_KEY_A: string;
   TEST_SIGNER_PUBLIC_KEY_B: string;
+  TEST_CHECKPOINT_PUBLIC_KEY: string;
   POLICY_REGISTRIES: RegistryNamespace;
   KEY_REGISTRIES: RegistryNamespace;
 };
@@ -252,6 +253,59 @@ describe("Cloudflare Workers integration", () => {
     const audit = await registry.listKeyAudit("integration-key-tenant");
     expect(audit.map((event) => event.action)).toEqual(["key.registered", "key.rotated"]);
     expect(audit.map((event) => event.actorId)).toEqual(["key-admin", "key-rotator"]);
+  });
+
+  it("publishes and returns an independently signed monotonic checkpoint", async () => {
+    await seedRuntimeTenant("integration-tenant", testEnv.TEST_SIGNER_PUBLIC_KEY_A);
+    const decision = await worker.fetch(decisionRequest(
+      "Bearer integration-user-token", "anchor-decision-idem", "anchored-events"
+    ));
+    expect(decision.status).toBe(200);
+    const publish = () => worker.fetch(new Request("https://lockout.test/v1/evidence/checkpoints/publish", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer integration-tenant-evidence-anchor",
+        "content-type": "application/json"
+      },
+      body: JSON.stringify({ streamId: "anchored-events" })
+    }));
+    const anchored = await publish();
+    expect(anchored.status).toBe(200);
+    const first = await anchored.json() as {
+      status: string;
+      checkpoint: { checkpoint: { recordCount: number; headHash: string }; signature: { algorithm: string; keyId: string; value: string } };
+    };
+    expect(first.status).toBe("anchored");
+    expect(first.checkpoint.checkpoint.recordCount).toBe(1);
+    expect(first.checkpoint.signature).toMatchObject({
+      algorithm: "Ed25519", keyId: "integration-checkpoint-key-v1"
+    });
+    const repeated = await publish();
+    expect(repeated.status).toBe(200);
+    await expect(repeated.json()).resolves.toEqual(first);
+
+    const exported = await worker.fetch(new Request("https://lockout.test/v1/evidence/exports", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer integration-tenant-evidence-export",
+        "content-type": "application/json"
+      },
+      body: JSON.stringify({ streamId: "anchored-events" })
+    }));
+    expect(exported.status).toBe(200);
+    const bundle = await exported.json() as {
+      checkpoint: { recordCount: number; headHash: string };
+      anchoredCheckpoint: typeof first.checkpoint;
+    };
+    expect(bundle.anchoredCheckpoint.checkpoint.recordCount).toBe(bundle.checkpoint.recordCount);
+    expect(bundle.anchoredCheckpoint.checkpoint.headHash).toBe(bundle.checkpoint.headHash);
+
+    const denied = await worker.fetch(new Request("https://lockout.test/v1/evidence/checkpoints/publish", {
+      method: "POST",
+      headers: { authorization: "Bearer integration-user-token", "content-type": "application/json" },
+      body: JSON.stringify({ streamId: "anchored-events" })
+    }));
+    expect(denied.status).toBe(401);
   });
 
   it("exports a complete tenant-scoped evidence bundle for an authorized evidence exporter", async () => {
