@@ -6,6 +6,8 @@ import { DurableObjectEvidenceStore } from "./durable-object-store.js";
 class FakeDurableStorage implements DurableObjectStorageLike {
   private values = new Map<string, unknown>();
   private queue: Promise<void> = Promise.resolve();
+  private activeTransactions = 0;
+  get transactionActive(): boolean { return this.activeTransactions > 0; }
   async get<T>(key: string): Promise<T | undefined> { return this.values.get(key) as T | undefined; }
   async put<T>(key: string, value: T): Promise<void> { this.values.set(key, value); }
   async transaction<T>(closure: (transaction: { get<U>(key: string): Promise<U | undefined>; put<U>(key: string, value: U): Promise<void> }) => Promise<T>): Promise<T> {
@@ -13,6 +15,7 @@ class FakeDurableStorage implements DurableObjectStorageLike {
     const previous = this.queue;
     this.queue = new Promise<void>((resolve) => { release = resolve; });
     await previous;
+    this.activeTransactions += 1;
     const draft = new Map(this.values);
     const transaction = {
       get: async <U>(key: string) => draft.get(key) as U | undefined,
@@ -22,7 +25,7 @@ class FakeDurableStorage implements DurableObjectStorageLike {
       const result = await closure(transaction);
       this.values = draft;
       return result;
-    } finally { release(); }
+    } finally { this.activeTransactions -= 1; release(); }
   }
 }
 
@@ -49,6 +52,23 @@ describe("Durable Object evidence store", () => {
       create: async () => { throw new Error("must not create"); }
     })).rejects.toThrow("IDEMPOTENCY_CONFLICT");
     await expect(store.findByHash("tenant-b", "stream-a", "x")).rejects.toThrow("DURABLE_OBJECT_SCOPE_MISMATCH");
+  });
+
+  it("runs record creation and remote signing outside storage transactions", async () => {
+    const storage = new FakeDurableStorage();
+    const store = new DurableObjectEvidenceStore(storage, "tenant-a", "stream-a");
+    const result = await store.appendAtomically({
+      tenantId: "tenant-a", streamId: "stream-a", idempotencyKey: "outside-tx", requestHash: "outside-tx",
+      create: async ({ sequence, previousHash }) => {
+        expect(storage.transactionActive).toBe(false);
+        const keys = await generateEphemeralEd25519KeyPair();
+        return createEvidenceRecord({
+          tenantId: "tenant-a", streamId: "stream-a", recordedAt: "2026-12-08T12:00:00Z",
+          eventType: "test.event", policyId: "policy", policyVersion: "v1", payload: {}
+        }, { sequence, previousHash, keyId: "test-key", privateKey: keys.privateKey });
+      }
+    });
+    expect(result.record.sequence).toBe(1);
   });
 
   it("rolls back all writes when record creation fails", async () => {
