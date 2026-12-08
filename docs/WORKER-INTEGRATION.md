@@ -66,6 +66,24 @@ The Durable Object store now follows a compare-and-append protocol:
 
 This avoids network signing inside a storage transaction and preserves gap-free committed sequences. It can incur extra signer calls under contention; the signer should treat duplicate signatures as harmless.
 
+
+## Runtime integration tests
+
+The test suite uses Cloudflare's Workers Vitest plugin and runs inside the local `workerd` runtime. It loads the real Wrangler configuration, instantiates the SQLite-backed Durable Object namespace, and exercises the HTTP Worker through its real binding.
+
+The integration fixture supplies local, deterministic service-binding implementations for authentication, published policy lookup, and Ed25519 signing. It verifies:
+
+- authenticated tenant identity overrides any tenant id supplied in request JSON
+- the Worker reaches a real SQLite-backed Durable Object
+- decisions and enforcement acknowledgements share one ordered evidence stream
+- idempotent retries return the original receipt
+- Ed25519 signatures verify against the fixture's public key
+- equal stream names remain isolated across tenants
+
+These tests validate the Worker/DO boundary and protocol integration inside `workerd`; they do not validate a deployed Cloudflare account, real customer identity provider, production policy service, or production key custody.
+
+Run `npm run check` to execute typechecking, all unit and Workers-runtime tests, TypeScript build, and a Wrangler deployment dry run. The dry run builds the Worker bundle but does not publish it.
+
 ## Deployment status and remaining production gates
 
 The repository now contains a Worker entrypoint and SQLite Durable Object class configuration, but this is not yet a live deployment. Before production:
