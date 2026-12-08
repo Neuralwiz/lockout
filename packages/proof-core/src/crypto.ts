@@ -1,3 +1,6 @@
+import { canonicalize } from "./canonical.js";
+import type { EvidenceCheckpointBody, JsonValue } from "./types.js";
+
 const encoder = new TextEncoder();
 // The trailing NUL separates this protocol domain from every other hash/signature use.
 const HASH_DOMAIN = encoder.encode("LOCKOUT:EVIDENCE:V1\0");
@@ -63,6 +66,37 @@ export async function verifyEvidenceSignature(hash: string, signatureHex: string
       publicKey,
       fromHex(signatureHex) as BufferSource,
       concatBytes(SIGN_DOMAIN, encoder.encode(hash)) as BufferSource
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** Sign a canonical, domain-separated checkpoint using the independent anchor's private key. */
+export async function signEvidenceCheckpoint(
+  checkpoint: EvidenceCheckpointBody,
+  privateKey: CryptoKey
+): Promise<string> {
+  const canonical = canonicalize(checkpoint as unknown as JsonValue);
+  const signature = await crypto.subtle.sign(
+    { name: "Ed25519" }, privateKey,
+    concatBytes(CHECKPOINT_SIGN_DOMAIN, encoder.encode(canonical)) as BufferSource
+  );
+  return toHex(new Uint8Array(signature));
+}
+
+/** Verify an independently published checkpoint; this key must come from a separately trusted source. */
+export async function verifyEvidenceCheckpointSignature(
+  checkpoint: EvidenceCheckpointBody,
+  signatureHex: string,
+  publicKey: CryptoKey
+): Promise<boolean> {
+  try {
+    if (!/^(?:[0-9a-f]{2}){64}$/i.test(signatureHex)) return false;
+    const canonical = canonicalize(checkpoint as unknown as JsonValue);
+    return await crypto.subtle.verify(
+      { name: "Ed25519" }, publicKey, fromHex(signatureHex) as BufferSource,
+      concatBytes(CHECKPOINT_SIGN_DOMAIN, encoder.encode(canonical)) as BufferSource
     );
   } catch {
     return false;
