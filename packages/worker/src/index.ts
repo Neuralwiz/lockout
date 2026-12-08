@@ -1,0 +1,249 @@
+import type { PolicyContext, PolicyRelease } from "@lockout/policy-engine";
+import type { EvidenceHashSigner } from "@lockout/proof-core";
+import { LockoutRuntime } from "@lockout/runtime";
+import type { AuthenticatedPrincipal, DecisionRequest, EnforcementAcknowledgement } from "@lockout/runtime";
+import { DurableObjectEvidenceStore, type DurableObjectStorageLike } from "@lockout/runtime/src/durable-object-store.js";
+
+interface ServiceBinding {
+  fetch(input: Request | string, init?: RequestInit): Promise<Response>;
+}
+interface DurableObjectIdLike {}
+interface DurableObjectStubLike {
+  decide(principal: AuthenticatedPrincipal, request: DecisionRequest): Promise<unknown>;
+  acknowledgeEnforcement(principal: AuthenticatedPrincipal, request: EnforcementAcknowledgement): Promise<unknown>;
+}
+interface DurableObjectNamespaceLike {
+  idFromName(name: string): DurableObjectIdLike;
+  get(id: DurableObjectIdLike): DurableObjectStubLike;
+}
+interface DurableObjectStateLike {
+  readonly storage: DurableObjectStorageLike;
+}
+export interface LockoutWorkerEnv {
+  readonly EVIDENCE_STREAMS: DurableObjectNamespaceLike;
+  readonly AUTH_SERVICE: ServiceBinding;
+  readonly POLICY_SERVICE: ServiceBinding;
+  readonly SIGNER_SERVICE: ServiceBinding;
+  readonly POLICY_SERVICE_TOKEN: string;
+  readonly SIGNER_SERVICE_TOKEN: string;
+}
+
+const MAX_BODY_BYTES = 32 * 1024;
+const AGE_BANDS = new Set(["u13", "u16", "u18", "adult", "unknown"]);
+
+function json(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
+  });
+}
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function text(value: unknown, label: string, max = 256): string {
+  if (typeof value !== "string" || value.trim().length === 0 || value.length > max) {
+    throw new TypeError(`INVALID_${label.toUpperCase()}`);
+  }
+  return value;
+}
+async function readJson(request: Request): Promise<Record<string, unknown>> {
+  if (!request.headers.get("content-type")?.toLowerCase().includes("application/json")) {
+    throw new TypeError("JSON_CONTENT_TYPE_REQUIRED");
+  }
+  const declared = Number(request.headers.get("content-length") ?? "0");
+  if (declared > MAX_BODY_BYTES) throw new RangeError("REQUEST_TOO_LARGE");
+  const raw = await request.text();
+  if (new TextEncoder().encode(raw).byteLength > MAX_BODY_BYTES) throw new RangeError("REQUEST_TOO_LARGE");
+  let value: unknown;
+  try { value = JSON.parse(raw); } catch { throw new TypeError("INVALID_JSON"); }
+  if (!isObject(value)) throw new TypeError("JSON_OBJECT_REQUIRED");
+  return value;
+}
+async function authenticate(request: Request, env: LockoutWorkerEnv): Promise<AuthenticatedPrincipal> {
+  const authorization = request.headers.get("authorization");
+  if (!authorization) throw new AuthError("UNAUTHENTICATED");
+  let response: Response;
+  try {
+    response = await env.AUTH_SERVICE.fetch(new Request("https://auth.internal/v1/principal", {
+      headers: { authorization }
+    }));
+  } catch {
+    throw new Error("AUTH_SERVICE_UNAVAILABLE");
+  }
+  if (response.status === 401 || response.status === 403) throw new AuthError("UNAUTHENTICATED");
+  if (!response.ok) throw new Error("AUTH_SERVICE_UNAVAILABLE");
+  const value: unknown = await response.json();
+  if (!isObject(value)) throw new AuthError("INVALID_AUTH_PRINCIPAL");
+  return {
+    tenantId: text(value.tenantId, "authenticated_tenant"),
+    subjectId: text(value.subjectId, "authenticated_subject")
+  };
+}
+class AuthError extends Error {}
+
+async function streamObjectName(tenantId: string, streamId: string): Promise<string> {
+  const bytes = new TextEncoder().encode(`LOCKOUT:STREAM:V1\0${tenantId}\0${streamId}`);
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  const hex = Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `lockout-v1-${hex}`;
+}
+function decisionRequest(value: Record<string, unknown>): DecisionRequest {
+  const context = value.context;
+  if (!isObject(context)) throw new TypeError("INVALID_CONTEXT");
+  const ageBand = text(context.ageBand, "age_band", 16);
+  if (!AGE_BANDS.has(ageBand)) throw new TypeError("INVALID_AGE_BAND");
+  const policyContext: PolicyContext = {
+    feature: text(context.feature, "feature"),
+    jurisdiction: text(context.jurisdiction, "jurisdiction", 32),
+    ageBand: ageBand as PolicyContext["ageBand"]
+  };
+  return {
+    streamId: text(value.streamId, "stream_id"),
+    idempotencyKey: text(value.idempotencyKey, "idempotency_key"),
+    policyId: text(value.policyId, "policy_id"),
+    context: policyContext
+  };
+}
+function acknowledgementRequest(value: Record<string, unknown>): EnforcementAcknowledgement {
+  const outcome = text(value.outcome, "outcome", 32);
+  if (outcome !== "enforced" && outcome !== "not_enforced" && outcome !== "unknown") {
+    throw new TypeError("INVALID_OUTCOME");
+  }
+  return {
+    streamId: text(value.streamId, "stream_id"),
+    idempotencyKey: text(value.idempotencyKey, "idempotency_key"),
+    decisionHash: text(value.decisionHash, "decision_hash", 128),
+    outcome,
+    ...(value.integrationRef === undefined ? {} : { integrationRef: text(value.integrationRef, "integration_ref") })
+  };
+}
+
+export class LockoutEvidenceDurableObject {
+  constructor(private readonly state: DurableObjectStateLike, private readonly env: LockoutWorkerEnv) {}
+
+  private async bindScope(tenantId: string, streamId: string): Promise<void> {
+    await this.state.storage.transaction(async (tx) => {
+      const current = await tx.get<{ tenantId: string; streamId: string }>("__lockout_scope");
+      if (current && (current.tenantId !== tenantId || current.streamId !== streamId)) {
+        throw new Error("DURABLE_OBJECT_SCOPE_MISMATCH");
+      }
+      if (!current) await tx.put("__lockout_scope", { tenantId, streamId });
+    });
+  }
+
+  private runtime(tenantId: string, streamId: string): LockoutRuntime {
+    const policies = {
+      getPublishedPolicy: async (requestedTenant: string, policyId: string): Promise<PolicyRelease | null> => {
+        if (requestedTenant !== tenantId) throw new Error("DURABLE_OBJECT_SCOPE_MISMATCH");
+        const response = await this.env.POLICY_SERVICE.fetch(new Request(
+          "https://policy.internal/v1/published-policy",
+          {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              authorization: `Bearer ${this.env.POLICY_SERVICE_TOKEN}`
+            },
+            body: JSON.stringify({ tenantId, policyId })
+          }
+        ));
+        if (response.status === 404) return null;
+        if (!response.ok) throw new Error("POLICY_SERVICE_UNAVAILABLE");
+        const release: unknown = await response.json();
+        if (!isObject(release) || release.tenantId !== tenantId || !isObject(release.document)
+          || release.document.policyId !== policyId || release.status !== "published") {
+          throw new Error("INVALID_PUBLISHED_POLICY_RESPONSE");
+        }
+        return release as unknown as PolicyRelease;
+      }
+    };
+    const keys = {
+      getActiveSigner: async (requestedTenant: string): Promise<EvidenceHashSigner> => {
+        if (requestedTenant !== tenantId) throw new Error("DURABLE_OBJECT_SCOPE_MISMATCH");
+        const headers = {
+          authorization: `Bearer ${this.env.SIGNER_SERVICE_TOKEN}`,
+          "content-type": "application/json"
+        };
+        const keyResponse = await this.env.SIGNER_SERVICE.fetch(new Request(
+          "https://signer.internal/v1/active-key",
+          { method: "POST", headers, body: JSON.stringify({ tenantId }) }
+        ));
+        if (!keyResponse.ok) throw new Error("SIGNER_SERVICE_UNAVAILABLE");
+        const keyValue: unknown = await keyResponse.json();
+        if (!isObject(keyValue)) throw new Error("INVALID_SIGNER_RESPONSE");
+        const keyId = text(keyValue.keyId, "signing_key_id");
+        return {
+          keyId,
+          sign: async (hash: string) => {
+            const response = await this.env.SIGNER_SERVICE.fetch(new Request(
+              "https://signer.internal/v1/sign",
+              { method: "POST", headers, body: JSON.stringify({ tenantId, keyId, hash }) }
+            ));
+            if (!response.ok) throw new Error("SIGNER_SERVICE_UNAVAILABLE");
+            const result: unknown = await response.json();
+            if (!isObject(result)) throw new Error("INVALID_SIGNER_RESPONSE");
+            return text(result.signature, "signature", 256);
+          }
+        };
+      }
+    };
+    const store = new DurableObjectEvidenceStore(this.state.storage, tenantId, streamId);
+    return new LockoutRuntime(policies, keys, store);
+  }
+
+  async decide(principal: AuthenticatedPrincipal, request: DecisionRequest): Promise<unknown> {
+    await this.bindScope(principal.tenantId, request.streamId);
+    return this.runtime(principal.tenantId, request.streamId).decide(principal, request);
+  }
+
+  async acknowledgeEnforcement(
+    principal: AuthenticatedPrincipal,
+    request: EnforcementAcknowledgement
+  ): Promise<unknown> {
+    await this.bindScope(principal.tenantId, request.streamId);
+    return this.runtime(principal.tenantId, request.streamId).acknowledgeEnforcement(principal, request);
+  }
+}
+
+export default {
+  async fetch(request: Request, env: LockoutWorkerEnv): Promise<Response> {
+    const url = new URL(request.url);
+    if (request.method === "GET" && url.pathname === "/health") {
+      return json({ status: "ok", service: "lockout-edge", protocol: "lockout-evidence/v1" });
+    }
+    if (request.method !== "POST"
+      || (url.pathname !== "/v1/decisions" && url.pathname !== "/v1/enforcement-acknowledgements")) {
+      return json({ error: "NOT_FOUND" }, 404);
+    }
+    try {
+      const principal = await authenticate(request, env);
+      const body = await readJson(request);
+      const acknowledgement = url.pathname === "/v1/enforcement-acknowledgements";
+      const parsed = acknowledgement ? acknowledgementRequest(body) : decisionRequest(body);
+      const name = await streamObjectName(principal.tenantId, parsed.streamId);
+      const stub = env.EVIDENCE_STREAMS.get(env.EVIDENCE_STREAMS.idFromName(name));
+      const result = acknowledgement
+        ? await stub.acknowledgeEnforcement(principal, parsed as EnforcementAcknowledgement)
+        : await stub.decide(principal, parsed as DecisionRequest);
+      return json(result);
+    } catch (error) {
+      if (error instanceof AuthError) return json({ error: error.message }, 401);
+      if (error instanceof TypeError || error instanceof RangeError) {
+        const status = error.message === "REQUEST_TOO_LARGE" ? 413 : 400;
+        return json({ error: error.message }, status);
+      }
+      if (error instanceof Error && error.message === "IDEMPOTENCY_CONFLICT") {
+        return json({ error: error.message }, 409);
+      }
+      if (error instanceof Error && error.message === "PUBLISHED_POLICY_NOT_FOUND") {
+        return json({ error: error.message }, 404);
+      }
+      if (error instanceof Error && error.message === "DURABLE_OBJECT_SCOPE_MISMATCH") {
+        return json({ error: error.message }, 403);
+      }
+      if (error instanceof Error && /SERVICE_UNAVAILABLE/.test(error.message)) {
+        return json({ error: "UPSTREAM_UNAVAILABLE" }, 503);
+      }
+      return json({ error: "INTERNAL_ERROR" }, 500);
+    }
+  }
+};
