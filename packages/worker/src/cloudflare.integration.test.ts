@@ -83,24 +83,32 @@ async function seedRuntimeTenant(tenantId: string, publicKeyHex: string, keyId =
       effect: "allow" as const, reasonCode: "ADULT_CHAT_ALLOWED"
     }]
   };
-  const draft = await createPolicyDraft({
-    tenantId, releaseId: `integration-release-${tenantId}`, document,
-    createdBy: "integration-policy-author", createdAt: "2026-12-08T10:00:00.000Z"
-  });
-  if (!await policyRegistry.createDraft(draft)) throw new Error("INTEGRATION_POLICY_DRAFT_ALREADY_EXISTS");
-  const approved = await approvePolicyRelease(draft, "integration-independent-reviewer", "2026-12-08T10:01:00.000Z");
-  if (!await policyRegistry.transitionRelease(
-    tenantId, draft.releaseId, "draft", approved, "integration-independent-reviewer"
-  )) throw new Error("INTEGRATION_POLICY_APPROVAL_FAILED");
-  const published = await publishPolicyRelease(approved, "2026-12-08T10:02:00.000Z");
-  if (!await policyRegistry.transitionRelease(
-    tenantId, draft.releaseId, "approved", published, "integration-policy-publisher"
-  )) throw new Error("INTEGRATION_POLICY_PUBLISH_FAILED");
-  const key = registerTenantKey({
-    tenantId, keyId, publicKeyHex, createdAt: "2026-12-08T10:00:00.000Z"
-  });
-  if (!await keyRegistry.registerKey(key, "integration-key-admin")) {
-    throw new Error("INTEGRATION_KEY_REGISTRATION_FAILED");
+  const existingPolicy = await policyRegistry.getPublishedPolicy(tenantId, "integration-policy");
+  if (!existingPolicy) {
+    const draft = await createPolicyDraft({
+      tenantId, releaseId: `integration-release-${tenantId}`, document,
+      createdBy: "integration-policy-author", createdAt: "2026-12-08T10:00:00.000Z"
+    });
+    if (!await policyRegistry.createDraft(draft)) throw new Error("INTEGRATION_POLICY_DRAFT_ALREADY_EXISTS");
+    const approved = await approvePolicyRelease(draft, "integration-independent-reviewer", "2026-12-08T10:01:00.000Z");
+    if (!await policyRegistry.transitionRelease(
+      tenantId, draft.releaseId, "draft", approved, "integration-independent-reviewer"
+    )) throw new Error("INTEGRATION_POLICY_APPROVAL_FAILED");
+    const published = await publishPolicyRelease(approved, "2026-12-08T10:02:00.000Z");
+    if (!await policyRegistry.transitionRelease(
+      tenantId, draft.releaseId, "approved", published, "integration-policy-publisher"
+    )) throw new Error("INTEGRATION_POLICY_PUBLISH_FAILED");
+  }
+  const existingKey = await keyRegistry.getActiveKey(tenantId);
+  if (!existingKey) {
+    const key = registerTenantKey({
+      tenantId, keyId, publicKeyHex, createdAt: "2026-12-08T10:00:00.000Z"
+    });
+    if (!await keyRegistry.registerKey(key, "integration-key-admin")) {
+      throw new Error("INTEGRATION_KEY_REGISTRATION_FAILED");
+    }
+  } else if (existingKey.keyId !== keyId) {
+    throw new Error("INTEGRATION_ACTIVE_KEY_MISMATCH");
   }
 }
 
