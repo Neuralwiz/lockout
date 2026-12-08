@@ -9,6 +9,7 @@ The packages/worker entrypoint provides the first Worker boundary:
 - POST /v1/enforcement-acknowledgements records a separate enforcement outcome against an existing decision receipt.
 - Authentication is delegated to the AUTH_SERVICE service binding. The Worker constructs AuthenticatedPrincipal only from that verified response; a tenant id in caller JSON is ignored.
 - Stream Durable Object identity is a SHA-256 digest of authenticated tenant id and stream id. The object claims its tenant/stream scope on first use and rejects later mismatches.
+- Before signing a new decision, the runtime recomputes the policy fingerprint and requires a distinct approver, matching approval fingerprint, valid approval/publication timestamps, and a non-retired release.
 - The namespace uses the SQLite-backed Durable Object migration in wrangler.jsonc.
 
 ## Required service bindings and secrets
