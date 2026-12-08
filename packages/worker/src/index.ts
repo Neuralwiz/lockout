@@ -52,10 +52,29 @@ async function readJson(request: Request): Promise<Record<string, unknown>> {
   }
   const declared = Number(request.headers.get("content-length") ?? "0");
   if (declared > MAX_BODY_BYTES) throw new RangeError("REQUEST_TOO_LARGE");
-  const raw = await request.text();
-  if (new TextEncoder().encode(raw).byteLength > MAX_BODY_BYTES) throw new RangeError("REQUEST_TOO_LARGE");
+  if (!request.body) throw new TypeError("JSON_BODY_REQUIRED");
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const part = await reader.read();
+      if (part.done) break;
+      total += part.value.byteLength;
+      if (total > MAX_BODY_BYTES) {
+        await reader.cancel();
+        throw new RangeError("REQUEST_TOO_LARGE");
+      }
+      chunks.push(part.value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
   let value: unknown;
-  try { value = JSON.parse(raw); } catch { throw new TypeError("INVALID_JSON"); }
+  try { value = JSON.parse(new TextDecoder().decode(bytes)); } catch { throw new TypeError("INVALID_JSON"); }
   if (!isObject(value)) throw new TypeError("JSON_OBJECT_REQUIRED");
   return value;
 }
@@ -72,7 +91,8 @@ async function authenticate(request: Request, env: LockoutWorkerEnv): Promise<Au
   }
   if (response.status === 401 || response.status === 403) throw new AuthError("UNAUTHENTICATED");
   if (!response.ok) throw new Error("AUTH_SERVICE_UNAVAILABLE");
-  const value: unknown = await response.json();
+  let value: unknown;
+  try { value = await response.json(); } catch { throw new AuthError("INVALID_AUTH_PRINCIPAL"); }
   if (!isObject(value)) throw new AuthError("INVALID_AUTH_PRINCIPAL");
   return {
     tenantId: text(value.tenantId, "authenticated_tenant"),
