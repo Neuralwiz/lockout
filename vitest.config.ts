@@ -52,11 +52,14 @@ export default defineConfig({
           AUTH_SERVICE: async (request: Request) => {
             const authorization = request.headers.get("authorization");
             if (authorization !== "Bearer integration-user-token"
-              && authorization !== "Bearer integration-tenant-b-token") {
+              && authorization !== "Bearer integration-tenant-b-token"
+              && authorization !== "Bearer integration-mismatch-signer-token") {
               return new Response(null, { status: 401 });
             }
             const tenantId = authorization === "Bearer integration-tenant-b-token"
-              ? "integration-tenant-b" : "integration-tenant";
+              ? "integration-tenant-b"
+              : authorization === "Bearer integration-mismatch-signer-token"
+                ? "integration-tenant-mismatch" : "integration-tenant";
             return Response.json({ tenantId, subjectId: "integration-subject" });
           },
           POLICY_SERVICE: async (request: Request) => {
@@ -92,7 +95,7 @@ export default defineConfig({
             if (url.pathname === "/v1/active-key") {
               const input = await request.json() as { tenantId: string };
               if (!input.tenantId) return new Response(null, { status: 403 });
-              return Response.json({ tenantId: input.tenantId, keyId: `${input.tenantId}-ed25519-v1`, algorithm: "Ed25519", status: "active" });
+              return Response.json({ tenantId: input.tenantId === "integration-tenant-mismatch" ? "wrong-tenant" : input.tenantId, keyId: `${input.tenantId}-ed25519-v1`, algorithm: "Ed25519", status: "active" });
             }
             if (url.pathname === "/v1/sign") {
               const input = await request.json() as { tenantId: string; keyId: string; hash: string };
