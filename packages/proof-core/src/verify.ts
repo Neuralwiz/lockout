@@ -2,9 +2,21 @@ import { canonicalize } from "./canonical.js";
 import { hashEvidence, verifyEvidenceSignature } from "./crypto.js";
 import type { EvidenceBody, EvidenceRecord, TrustedPublicKeys, VerificationReport } from "./types.js";
 
+export interface EvidenceCheckpoint {
+  readonly tenantId: string;
+  readonly streamId: string;
+  readonly recordCount: number;
+  readonly headHash: string;
+}
+
+/**
+ * expectedCheckpoint must come from an independently trusted/anchored source.
+ * Without it, a valid prefix of a longer chain is indistinguishable from a complete chain.
+ */
 export async function verifyEvidenceChain(
   records: readonly EvidenceRecord[],
-  trustedKeys: TrustedPublicKeys
+  trustedKeys: TrustedPublicKeys,
+  expectedCheckpoint?: EvidenceCheckpoint
 ): Promise<VerificationReport> {
   if (records.length === 0) {
     return { status: "invalid", recordsChecked: 0, headHash: null, failure: {
@@ -15,6 +27,11 @@ export async function verifyEvidenceChain(
   const first = records[0]!;
   const tenantId = first.tenantId;
   const streamId = first.streamId;
+  if (expectedCheckpoint && (expectedCheckpoint.tenantId !== tenantId || expectedCheckpoint.streamId !== streamId)) {
+    return { status: "invalid", recordsChecked: 0, headHash: null, failure: {
+      code: "CHECKPOINT_SCOPE_MISMATCH", message: "Evidence does not match the independently trusted checkpoint scope."
+    } };
+  }
   let previousHash: string | null = null;
 
   const fail = (
@@ -52,5 +69,11 @@ export async function verifyEvidenceChain(
     previousHash = hash;
   }
 
+  if (expectedCheckpoint && expectedCheckpoint.recordCount !== records.length) {
+    return fail("CHECKPOINT_COUNT_MISMATCH", "Evidence record count does not match the independently trusted checkpoint.", undefined, records.length);
+  }
+  if (expectedCheckpoint && expectedCheckpoint.headHash !== previousHash) {
+    return fail("CHECKPOINT_HEAD_MISMATCH", "Evidence head does not match the independently trusted checkpoint.", undefined, records.length);
+  }
   return { status: "verified", recordsChecked: records.length, headHash: previousHash };
 }
