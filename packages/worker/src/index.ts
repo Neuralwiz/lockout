@@ -497,7 +497,9 @@ export class LockoutEvidenceDurableObject extends DurableObject<LockoutWorkerEnv
     if (!head || head.sequence < 1 || !/^[0-9a-f]{64}$/i.test(head.hash)) {
       throw new Error("EVIDENCE_STREAM_EMPTY_OR_INVALID");
     }
+    if (head.sequence > 5000) throw new Error("EVIDENCE_EXPORT_TOO_LARGE");
     const records: import("@lockout/proof-core").EvidenceRecord[] = [];
+    let exportedBytes = 0;
     for (let sequence = 1; sequence <= head.sequence; sequence += 1) {
       const record = await storage.get<import("@lockout/proof-core").EvidenceRecord>(
         `record:${sequence.toString().padStart(16, "0")}`
@@ -505,6 +507,8 @@ export class LockoutEvidenceDurableObject extends DurableObject<LockoutWorkerEnv
       if (!record || record.tenantId !== tenantId || record.streamId !== streamId || record.sequence !== sequence) {
         throw new Error("EVIDENCE_STREAM_INCOMPLETE");
       }
+      exportedBytes += new TextEncoder().encode(JSON.stringify(record)).byteLength;
+      if (exportedBytes > 8 * 1024 * 1024) throw new Error("EVIDENCE_EXPORT_TOO_LARGE");
       records.push(record);
     }
     const last = records.at(-1);
