@@ -1,3 +1,4 @@
+import { importRawPublicKey, verifyEvidenceSignature } from "@lockout/proof-core";
 import type { TenantKeyRecord } from "./index.js";
 
 export interface SignerKeyRegistry {
@@ -108,6 +109,12 @@ export function createSignerService(dependencies: SignerServiceDependencies): {
         const signature = await dependencies.custody.sign({ tenantId, keyId, hash: input.hash });
         if (typeof signature !== "string" || !SIGNATURE.test(signature)) {
           throw new Error("INVALID_CUSTODY_SIGNATURE");
+        }
+        // Verify custody output against the tenant-scoped registry public key
+        // before allowing the edge Worker to append it to the evidence stream.
+        const publicKey = await importRawPublicKey(key.publicKeyHex);
+        if (!await verifyEvidenceSignature(input.hash, signature, publicKey)) {
+          throw new Error("CUSTODY_SIGNATURE_VERIFICATION_FAILED");
         }
         return json({
           tenantId: key.tenantId,
