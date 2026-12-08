@@ -89,7 +89,7 @@ export default defineConfig({
               ? "integration-tenant-b" : input.tenantId;
             const keyPair = signerKeys.get(signingTenant);
             if (!keyPair) return new Response(null, { status: 404 });
-            const domain = new TextEncoder().encode("LOCKOUT:SIGNATURE:V1\\0");
+            const domain = new TextEncoder().encode("LOCKOUT:SIGNATURE:V1\0");
             const message = new TextEncoder().encode(input.hash);
             const payload = new Uint8Array(domain.length + message.length);
             payload.set(domain);
