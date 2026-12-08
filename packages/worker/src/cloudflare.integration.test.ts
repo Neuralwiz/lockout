@@ -71,7 +71,6 @@ async function registryObjectName(tenantId: string): Promise<string> {
 
 async function seedRuntimeTenant(tenantId: string, publicKeyHex: string, keyId = `${tenantId}-ed25519-v1`): Promise<void> {
   const registryName = await registryObjectName(tenantId);
-  const policyRegistry = testEnv.POLICY_REGISTRIES.get(testEnv.POLICY_REGISTRIES.idFromName(registryName));
   const keyRegistry = testEnv.KEY_REGISTRIES.get(testEnv.KEY_REGISTRIES.idFromName(registryName));
   const document = {
     policyId: "integration-policy",
