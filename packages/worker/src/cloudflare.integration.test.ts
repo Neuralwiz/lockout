@@ -254,6 +254,35 @@ describe("Cloudflare Workers integration", () => {
     expect(audit.map((event) => event.actorId)).toEqual(["key-admin", "key-rotator"]);
   });
 
+  it("exports a complete tenant-scoped evidence bundle for an authorized evidence exporter", async () => {
+    await seedRuntimeTenant("integration-tenant", testEnv.TEST_SIGNER_PUBLIC_KEY_A);
+    const decision = await worker.fetch(decisionRequest(
+      "Bearer integration-user-token", "export-decision-idem", "export-events"
+    ));
+    expect(decision.status).toBe(200);
+    const exported = await worker.fetch(new Request("https://lockout.test/v1/evidence/exports", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer integration-tenant-evidence-export",
+        "content-type": "application/json"
+      },
+      body: JSON.stringify({ streamId: "export-events" })
+    }));
+    expect(exported.status).toBe(200);
+    await expect(exported.json()).resolves.toMatchObject({
+      format: "lockout-evidence-bundle/v1",
+      tenantId: "integration-tenant",
+      streamId: "export-events",
+      checkpoint: { tenantId: "integration-tenant", streamId: "export-events", recordCount: 1 }
+    });
+    const denied = await worker.fetch(new Request("https://lockout.test/v1/evidence/exports", {
+      method: "POST",
+      headers: { authorization: "Bearer integration-user-token", "content-type": "application/json" },
+      body: JSON.stringify({ streamId: "export-events" })
+    }));
+    expect(denied.status).toBe(401);
+  });
+
   it("creates, rotates and revokes keys through authenticated Worker routes and custody", async () => {
     const tenantId = "integration-key-admin-tenant";
     const registryName = await registryObjectName(tenantId);
