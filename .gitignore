@@ -6,3 +6,4 @@ coverage/
 !.env.example
 .wrangler/
 .dev.vars*
+.wrangler-dry-run/
