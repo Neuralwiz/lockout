@@ -95,10 +95,14 @@ async function authenticate(request: Request, env: LockoutWorkerEnv): Promise<Au
   let value: unknown;
   try { value = await response.json(); } catch { throw new AuthError("INVALID_AUTH_PRINCIPAL"); }
   if (!isObject(value)) throw new AuthError("INVALID_AUTH_PRINCIPAL");
-  return {
-    tenantId: text(value.tenantId, "authenticated_tenant"),
-    subjectId: text(value.subjectId, "authenticated_subject")
-  };
+  try {
+    return {
+      tenantId: text(value.tenantId, "authenticated_tenant"),
+      subjectId: text(value.subjectId, "authenticated_subject")
+    };
+  } catch {
+    throw new AuthError("INVALID_AUTH_PRINCIPAL");
+  }
 }
 class AuthError extends Error {}
 
@@ -257,7 +261,9 @@ export default {
       if (error instanceof Error && error.message === "IDEMPOTENCY_CONFLICT") {
         return json({ error: error.message }, 409);
       }
-      if (error instanceof Error && error.message === "PUBLISHED_POLICY_NOT_FOUND") {
+      if (error instanceof Error && (
+        error.message === "PUBLISHED_POLICY_NOT_FOUND" || error.message === "DECISION_EVIDENCE_NOT_FOUND"
+      )) {
         return json({ error: error.message }, 404);
       }
       if (error instanceof Error && error.message === "DURABLE_OBJECT_SCOPE_MISMATCH") {
