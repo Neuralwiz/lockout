@@ -58,8 +58,7 @@ export default defineConfig({
       wrangler: { configPath: "./wrangler.jsonc" },
       miniflare: {
         bindings: {
-          POLICY_SERVICE_TOKEN: "integration-policy-token",
-          SIGNER_SERVICE_TOKEN: "integration-signer-token",
+          KEY_CUSTODY_TOKEN: "integration-custody-token",
           TEST_SIGNER_PUBLIC_KEY_A: signerPublicKeys.get("integration-tenant")!,
           TEST_SIGNER_PUBLIC_KEY_B: signerPublicKeys.get("integration-tenant-b")!
         },
@@ -77,62 +76,28 @@ export default defineConfig({
                 ? "integration-tenant-mismatch" : "integration-tenant";
             return Response.json({ tenantId, subjectId: "integration-subject" });
           },
-          POLICY_SERVICE: async (request: Request) => {
-            if (request.headers.get("authorization") !== "Bearer integration-policy-token") {
+          KEY_CUSTODY: async (request: Request) => {
+            if (request.headers.get("authorization") !== "Bearer integration-custody-token") {
               return new Response(null, { status: 401 });
             }
-            const input = await request.json() as { tenantId: string; policyId: string };
-            if (!input.tenantId || input.policyId !== "integration-policy") {
-              return new Response(null, { status: 404 });
+            if (new URL(request.url).pathname !== "/v1/sign") return new Response(null, { status: 404 });
+            const input = await request.json() as { tenantId: string; keyId: string; hash: string };
+            if (!input.tenantId || !/^[0-9a-f]{64}$/.test(input.hash)) {
+              return new Response(null, { status: 400 });
             }
-            return Response.json({
-              tenantId: input.tenantId,
-              releaseId: "integration-release-v1",
-              status: "published",
-              document: integrationPolicy,
-              contentHash: integrationPolicyHash,
-              createdBy: "integration-policy-author",
-              createdAt: "2026-12-08T10:00:00.000Z",
-              approval: {
-                approverId: "integration-independent-reviewer",
-                approvedAt: "2026-12-08T10:01:00.000Z",
-                contentHash: integrationPolicyHash
-              },
-              publishedAt: "2026-12-08T10:02:00.000Z",
-              retiredAt: null
-            });
-          },
-          SIGNER_SERVICE: async (request: Request) => {
-            if (request.headers.get("authorization") !== "Bearer integration-signer-token") {
-              return new Response(null, { status: 401 });
-            }
-            const url = new URL(request.url);
-            if (url.pathname === "/v1/active-key") {
-              const input = await request.json() as { tenantId: string };
-              if (!input.tenantId) return new Response(null, { status: 403 });
-              return Response.json({ tenantId: input.tenantId === "integration-tenant-mismatch" ? "wrong-tenant" : input.tenantId, keyId: `${input.tenantId}-ed25519-v1`, algorithm: "Ed25519", status: "active" });
-            }
-            if (url.pathname === "/v1/sign") {
-              const input = await request.json() as { tenantId: string; keyId: string; hash: string };
-              if (!input.tenantId || input.keyId !== `${input.tenantId}-ed25519-v1`
-                || !/^[0-9a-f]{64}$/.test(input.hash)) {
-                return new Response(null, { status: 403 });
-              }
-              const domain = new TextEncoder().encode("LOCKOUT:SIGNATURE:V1\0");
-              const message = new TextEncoder().encode(input.hash);
-              const payload = new Uint8Array(domain.length + message.length);
-              payload.set(domain);
-              payload.set(message, domain.length);
-              const tenantKeyPair = signerKeys.get(input.tenantId);
-              if (!tenantKeyPair) return new Response(null, { status: 403 });
-              const signature = await webcrypto.subtle.sign(
-                { name: "Ed25519" },
-                tenantKeyPair.privateKey,
-                payload
-              );
-              return Response.json({ tenantId: input.tenantId, keyId: input.keyId, algorithm: "Ed25519", signature: toHex(new Uint8Array(signature)) });
-            }
-            return new Response(null, { status: 404 });
+            const signingTenant = input.keyId === "mismatch-custody-key"
+              ? "integration-tenant-b" : input.tenantId;
+            const keyPair = signerKeys.get(signingTenant);
+            if (!keyPair) return new Response(null, { status: 404 });
+            const domain = new TextEncoder().encode("LOCKOUT:SIGNATURE:V1\\0");
+            const message = new TextEncoder().encode(input.hash);
+            const payload = new Uint8Array(domain.length + message.length);
+            payload.set(domain);
+            payload.set(message, domain.length);
+            const signature = await webcrypto.subtle.sign(
+              { name: "Ed25519" }, keyPair.privateKey, payload
+            );
+            return Response.json({ signature: toHex(new Uint8Array(signature)) });
           }
         }
       }
