@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { generateEphemeralEd25519KeyPair } from "@lockout/proof-core";
+import { generateEphemeralEd25519KeyPair, signEvidenceHash } from "@lockout/proof-core";
 import { createPolicyDraft, approvePolicyRelease, publishPolicyRelease } from "@lockout/policy-engine";
 import type { PolicyDocument, PolicyRelease } from "@lockout/policy-engine";
 import { InMemoryEvidenceStore, LockoutRuntime } from "./index.js";
@@ -34,10 +34,10 @@ async function setup() {
       const release = releases.get(tenantId);
       return release?.document.policyId === policyId ? release : null;
     } },
-    { getActiveSigningKey: async (tenantId) => {
+    { getActiveSigner: async (tenantId) => {
       const pair = keyPairs.get(tenantId);
       if (!pair) throw new Error("TENANT_KEY_NOT_FOUND");
-      return { keyId: `key-${tenantId}`, privateKey: pair.privateKey };
+      return { keyId: `key-${tenantId}`, sign: (hash: string) => signEvidenceHash(hash, pair.privateKey) };
     } },
     store,
     () => new Date("2026-12-08T12:00:00Z")
