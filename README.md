@@ -48,11 +48,13 @@ npm install
 npm run check
 ~~~
 
+`npm run check` includes typechecking, unit tests, Workers-runtime integration tests, TypeScript build, and a Wrangler deployment dry run. The dry run does not deploy.
+
 ## Current production gates
 
 - Real auth, published-policy, and signer service bindings are not yet connected. Their required contracts are documented in [docs/WORKER-INTEGRATION.md](docs/WORKER-INTEGRATION.md).
 - Private-key custody, authenticated administration, atomic production rotation, revocation history, and dated trust snapshots remain unimplemented.
-- Cloudflare Vitest integration tests and a live staging deployment are still required; current CI uses unit tests and transactionally faithful storage fakes.
+- CI now runs Cloudflare Workers Vitest integration tests in the local `workerd` runtime against a real SQLite-backed Durable Object, using deterministic test service bindings. A live staging deployment and production service bindings are still required.
 - Independent checkpoints must be published and retained outside the same untrusted export before they can detect coordinated truncation or rollback.
 - R2 export/retention and customer-controlled archival are not yet implemented.
 - The policy engine is a small deterministic foundation, not a legal rules library.
