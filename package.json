@@ -13,9 +13,10 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
+    "test:checkpoint": "vitest run --config packages/checkpoint-service/vitest.config.ts",
     "test:watch": "vitest",
-    "check": "npm run typecheck && npm test && npm run build && npm run check:worker",
-    "check:worker": "wrangler deploy --dry-run --outdir .wrangler-dry-run"
+    "check": "npm run typecheck && npm test && npm run test:checkpoint && npm run build && npm run check:worker",
+    "check:worker": "wrangler deploy --dry-run --outdir .wrangler-dry-run && wrangler deploy --config packages/checkpoint-service/wrangler.jsonc --dry-run --outdir .wrangler-checkpoint-dry-run"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
