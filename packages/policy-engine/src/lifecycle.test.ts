@@ -12,6 +12,8 @@ async function draft() {
 describe("policy release lifecycle", () => {
   it("requires a different approver and explicit approval before publication", async () => {
     const initial = await draft();
+    expect(Object.isFrozen(initial.document)).toBe(true);
+    expect(Object.isFrozen(initial.document.rules)).toBe(true);
     await expect(approvePolicyRelease(initial, "author-1", "2026-12-08T12:01:00Z")).rejects.toThrow(/own release/);
     await expect(publishPolicyRelease(initial, "2026-12-08T12:02:00Z")).rejects.toThrow(/approved/);
     const approved = await approvePolicyRelease(initial, "reviewer-2", "2026-12-08T12:01:00Z");
