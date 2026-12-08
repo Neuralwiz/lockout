@@ -3,7 +3,7 @@ import type { AgeBand, PolicyContext, PolicyDecision, PolicyDocument, PolicyEffe
 const AGE_BANDS = new Set<AgeBand>(["u13", "u16", "u18", "adult", "unknown"]);
 const EFFECTS = new Set<PolicyEffect>(["allow", "deny"]);
 
-function validatePolicy(policy: PolicyDocument): void {
+export function validatePolicyDocument(policy: PolicyDocument): void {
   if (!policy || !policy.policyId?.trim() || !policy.version?.trim() || !policy.defaultReasonCode?.trim()) {
     throw new TypeError("Policy id, version, and default reason code are required");
   }
@@ -39,18 +39,14 @@ function matches(rule: PolicyRule, context: PolicyContext): boolean {
     && (rule.ageBands === undefined || rule.ageBands.includes(context.ageBand));
 }
 
-/**
- * Pure deterministic evaluation. Higher priority wins; ties resolve by rule id
- * in ascending lexical order so source-array order cannot change the result.
- */
 export function evaluatePolicy(policy: PolicyDocument, context: PolicyContext): PolicyDecision {
-  validatePolicy(policy);
+  validatePolicyDocument(policy);
   if (!context?.feature?.trim() || !context?.jurisdiction?.trim() || !AGE_BANDS.has(context.ageBand)) {
     throw new TypeError("A valid feature, jurisdiction, and age band are required");
   }
   const selected = [...policy.rules]
     .filter((rule) => matches(rule, context))
-    .sort((a, b) => b.priority - a.priority || a.id.localeCompare(b.id))[0];
+    .sort((a, b) => b.priority - a.priority || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))[0];
 
   return {
     effect: selected?.effect ?? policy.defaultEffect,
