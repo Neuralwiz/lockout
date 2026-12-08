@@ -18,4 +18,8 @@ jobs:
         with:
           node-version: 22
       - run: npm install
+      - name: Audit dependency advisories
+        run: |
+          npm audit --json > npm-audit.json || true
+          node -e 'const a=JSON.parse(require("fs").readFileSync("npm-audit.json","utf8")); for (const [name,v] of Object.entries(a.vulnerabilities || {})) console.log(JSON.stringify({name,severity:v.severity,range:v.range,fixAvailable:v.fixAvailable,via:v.via.map(x=>typeof x === "string" ? x : x.title)}))'
       - run: npm run check
