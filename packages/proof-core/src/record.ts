@@ -10,6 +10,12 @@ function freezeJson<T extends JsonValue>(value: T): T {
   return value;
 }
 
+/** A narrow signing capability. The caller never receives private key material. */
+export interface EvidenceHashSigner {
+  readonly keyId: string;
+  sign(hash: string): Promise<string>;
+}
+
 export interface CreateEvidenceOptions {
   readonly sequence: number;
   readonly previousHash: string | null;
@@ -17,9 +23,15 @@ export interface CreateEvidenceOptions {
   readonly privateKey: CryptoKey;
 }
 
-export async function createEvidenceRecord(
+export interface CreateEvidenceWithSignerOptions {
+  readonly sequence: number;
+  readonly previousHash: string | null;
+  readonly signer: EvidenceHashSigner;
+}
+
+async function createEvidenceRecordUsing(
   input: EvidenceInput,
-  options: CreateEvidenceOptions
+  options: { sequence: number; previousHash: string | null; keyId: string; sign: (hash: string) => Promise<string> }
 ): Promise<EvidenceRecord> {
   if (!input.tenantId || !input.streamId || !input.eventType || !input.policyId || !input.policyVersion) {
     throw new TypeError("Evidence identifiers and policy references must be non-empty");
@@ -30,7 +42,6 @@ export async function createEvidenceRecord(
   if (!options.keyId) throw new TypeError("Evidence signing key id must be non-empty");
   if (Number.isNaN(Date.parse(input.recordedAt))) throw new TypeError("recordedAt must be a valid timestamp");
 
-  // Detach and freeze caller-owned payload before hashing and returning it.
   const payload = freezeJson(JSON.parse(canonicalize(input.payload)) as JsonValue);
   const body: EvidenceBody = {
     protocol: "lockout-evidence/v1",
@@ -44,12 +55,38 @@ export async function createEvidenceRecord(
     payload,
     previousHash: options.previousHash
   };
-  const hash = await hashEvidence(canonicalize(body as unknown as import("./types.js").JsonValue));
-  const signature = await signEvidenceHash(hash, options.privateKey);
-
+  const hash = await hashEvidence(canonicalize(body as unknown as JsonValue));
+  const signature = await options.sign(hash);
+  if (!/^(?:[0-9a-f]{2}){64}$/i.test(signature)) throw new TypeError("Signer returned an invalid Ed25519 signature");
   return Object.freeze({
     ...body,
     hash,
     signature: Object.freeze({ algorithm: "Ed25519", keyId: options.keyId, value: signature })
+  });
+}
+
+/** Preferred API for runtimes backed by a remote or isolated signing service. */
+export function createEvidenceRecordWithSigner(
+  input: EvidenceInput,
+  options: CreateEvidenceWithSignerOptions
+): Promise<EvidenceRecord> {
+  return createEvidenceRecordUsing(input, {
+    sequence: options.sequence,
+    previousHash: options.previousHash,
+    keyId: options.signer.keyId,
+    sign: (hash) => options.signer.sign(hash)
+  });
+}
+
+/** Local-key helper retained for tests and controlled local fixtures. */
+export function createEvidenceRecord(
+  input: EvidenceInput,
+  options: CreateEvidenceOptions
+): Promise<EvidenceRecord> {
+  return createEvidenceRecordUsing(input, {
+    sequence: options.sequence,
+    previousHash: options.previousHash,
+    keyId: options.keyId,
+    sign: (hash) => signEvidenceHash(hash, options.privateKey)
   });
 }
