@@ -22,6 +22,7 @@ export interface KeyAuditEvent {
   readonly actorId: string;
   readonly occurredAt: string;
   readonly publicKeyFingerprint: string;
+  readonly reasonFingerprint: string | null;
   readonly previousHash: string | null;
   readonly hash: string;
 }
@@ -46,7 +47,7 @@ async function appendAudit(
   const head = await tx.get<AuditHead>("key:audit:head");
   const sequence = (head?.sequence ?? 0) + 1;
   const previousHash = head?.hash ?? null;
-  const body = { sequence, ...input, previousHash };
+  const body = { sequence, reasonFingerprint: null, ...input, previousHash };
   const hash = await sha256(new TextEncoder().encode(
     `LOCKOUT:KEY-AUDIT:V1${String.fromCharCode(0)}${canonicalize(jsonValue(body))}`
   ));
@@ -148,7 +149,7 @@ export class DurableTenantKeyRegistry implements SignerKeyRegistry {
     tenantId: string; keyId: string; revokedAt: string; reason: string; actorId: string;
   }): Promise<boolean> {
     this.assertScope(input.tenantId);
-    if (!input.actorId.trim()) throw new TypeError("Key registry actor is required");
+    if (!input.actorId.trim() || input.actorId.length > 256) throw new TypeError("Key registry actor is required");
     return this.storage.transaction(async (tx) => {
       const current = await tx.get<TenantKeyRecord>(keyRecordKey(input.keyId));
       if (!current) return false;
@@ -161,7 +162,10 @@ export class DurableTenantKeyRegistry implements SignerKeyRegistry {
       await appendAudit(tx, {
         tenantId: input.tenantId, action: "key.revoked", keyId: input.keyId,
         previousKeyId: null, actorId: input.actorId, occurredAt: input.revokedAt,
-        publicKeyFingerprint: await fingerprint(current.publicKeyHex)
+        publicKeyFingerprint: await fingerprint(current.publicKeyHex),
+        reasonFingerprint: await sha256(new TextEncoder().encode(
+          `LOCKOUT:KEY-REVOCATION-REASON:V1${String.fromCharCode(0)}${input.reason}`
+        ))
       });
       return true;
     });
