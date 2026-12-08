@@ -16,7 +16,10 @@ interface WorkerResponse {
 const worker = exports.default as unknown as {
   fetch(request: Request): Promise<Response>;
 };
-const testEnv = env as unknown as { TEST_SIGNER_PUBLIC_KEY: string };
+const testEnv = env as unknown as {
+  TEST_SIGNER_PUBLIC_KEY_A: string;
+  TEST_SIGNER_PUBLIC_KEY_B: string;
+};
 
 function decisionRequest(token: string, idempotencyKey: string, streamId: string): Request {
   return new Request("https://lockout.test/v1/decisions", {
@@ -48,7 +51,7 @@ describe("Cloudflare Workers integration", () => {
       signature: { algorithm: "Ed25519", keyId: "integration-tenant-ed25519-v1" }
     });
 
-    const publicKey = await importRawPublicKey(testEnv.TEST_SIGNER_PUBLIC_KEY);
+    const publicKey = await importRawPublicKey(testEnv.TEST_SIGNER_PUBLIC_KEY_A);
     await expect(verifyEvidenceSignature(
       first.evidence.hash,
       first.evidence.signature.value,
@@ -93,5 +96,12 @@ describe("Cloudflare Workers integration", () => {
     expect(a.evidence.sequence).toBe(1);
     expect(b.evidence.sequence).toBe(1);
     expect(a.evidence.hash).not.toBe(b.evidence.hash);
+    expect(a.evidence.signature.keyId).not.toBe(b.evidence.signature.keyId);
+    const tenantBPublicKey = await importRawPublicKey(testEnv.TEST_SIGNER_PUBLIC_KEY_B);
+    await expect(verifyEvidenceSignature(
+      b.evidence.hash,
+      b.evidence.signature.value,
+      tenantBPublicKey
+    )).resolves.toBe(true);
   });
 });
