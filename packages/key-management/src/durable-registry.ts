@@ -90,7 +90,7 @@ export class DurableTenantKeyRegistry implements SignerKeyRegistry {
 
   async register(record: TenantKeyRecord, actorId: string): Promise<boolean> {
     this.assertScope(record.tenantId);
-    if (!actorId.trim()) throw new TypeError("Key registry actor is required");
+    if (!actorId.trim() || actorId.length > 256) throw new TypeError("Key registry actor is required");
     if (record.status !== "active") throw new Error("INITIAL_KEY_MUST_BE_ACTIVE");
     const validated = registerTenantKey({
       tenantId: record.tenantId, keyId: record.keyId,
@@ -116,7 +116,7 @@ export class DurableTenantKeyRegistry implements SignerKeyRegistry {
   }): Promise<boolean> {
     this.assertScope(input.tenantId);
     assertTenant(input.next, input.tenantId);
-    if (!input.actorId.trim()) throw new TypeError("Key registry actor is required");
+    if (!input.actorId.trim() || input.actorId.length > 256) throw new TypeError("Key registry actor is required");
     const validatedNext = registerTenantKey({
       tenantId: input.next.tenantId, keyId: input.next.keyId,
       publicKeyHex: input.next.publicKeyHex, createdAt: input.next.createdAt
