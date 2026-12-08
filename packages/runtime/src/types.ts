@@ -1,4 +1,4 @@
-import type { EvidenceRecord, JsonValue } from "@lockout/proof-core";
+import type { EvidenceHashSigner, EvidenceRecord, JsonValue } from "@lockout/proof-core";
 import type { PolicyDocument, PolicyDecision, PolicyContext } from "@lockout/policy-engine";
 import type { PolicyRelease } from "@lockout/policy-engine";
 
@@ -13,7 +13,7 @@ export interface PublishedPolicyProvider {
 }
 
 export interface TenantSigningKeyProvider {
-  getActiveSigningKey(tenantId: string): Promise<{ keyId: string; privateKey: CryptoKey }>;
+  getActiveSigner(tenantId: string): Promise<EvidenceHashSigner>;
 }
 
 export interface AppendContext {
