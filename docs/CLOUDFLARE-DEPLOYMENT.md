@@ -51,6 +51,6 @@ Deploy `packages/checkpoint-service/wrangler.jsonc` as its own Worker named `loc
 - `CHECKPOINT_CUSTODY_TOKEN`: credential for a separately operated checkpoint custody signer.
 - `CHECKPOINT_SIGNING_KEY_ID`: exact Ed25519 checkpoint key identifier.
 
-The checkpoint Worker requires a `CHECKPOINT_CUSTODY` service binding to the separately operated custody signer. Its endpoint contract is documented in `packages/checkpoint-service/README.md`. The custody signer must return a signature over the canonical checkpoint body with the `LOCKOUT:CHECKPOINT:V1\\0` domain prefix. The private key remains outside both edge and checkpoint Workers.
+The checkpoint Worker requires a `CHECKPOINT_CUSTODY` service binding to the separately operated custody signer. Its endpoint contract is documented in `packages/checkpoint-service/README.md`. The custody signer must return a signature over the canonical checkpoint body with the `LOCKOUT:CHECKPOINT:V1\0` domain prefix. The private key remains outside both edge and checkpoint Workers.
 
 Deployment order: provision the external checkpoint custody signer and independently distribute its public key; deploy the checkpoint Worker and its Durable Object migration; configure its secrets and custody service binding; deploy the edge Worker with its `CHECKPOINT_SERVICE` binding and matching service token; then run staging publish/retrieve/export/verify probes. Do not mark the chain operational until these steps have been exercised against the real Cloudflare services.
