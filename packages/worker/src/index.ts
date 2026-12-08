@@ -56,6 +56,8 @@ export interface LockoutWorkerEnv {
   readonly AUTH_SERVICE: ServiceBinding;
   readonly KEY_CUSTODY: ServiceBinding;
   readonly KEY_CUSTODY_TOKEN: string;
+  readonly CHECKPOINT_SERVICE: ServiceBinding;
+  readonly CHECKPOINT_SERVICE_TOKEN: string;
 }
 
 const MAX_BODY_BYTES = 32 * 1024;
@@ -263,6 +265,62 @@ async function streamObjectName(tenantId: string, streamId: string): Promise<str
   const hex = Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
   return `lockout-v1-${hex}`;
 }
+type CheckpointEnvelope = {
+  checkpoint: {
+    protocol: "lockout-checkpoint/v1"; checkpointId: string; tenantId: string; streamId: string;
+    recordCount: number; headHash: string; issuedAt: string;
+  };
+  signature: { algorithm: "Ed25519"; keyId: string; value: string };
+};
+function parseCheckpointEnvelope(value: unknown, tenantId: string, streamId: string): CheckpointEnvelope {
+  if (!isObject(value) || !isObject(value.checkpoint) || !isObject(value.signature)) throw new Error("INVALID_CHECKPOINT_SERVICE_RESPONSE");
+  const cp = value.checkpoint; const sig = value.signature;
+  if (cp.protocol !== "lockout-checkpoint/v1" || cp.tenantId !== tenantId || cp.streamId !== streamId
+    || typeof cp.checkpointId !== "string" || !cp.checkpointId
+    || !Number.isSafeInteger(cp.recordCount) || (cp.recordCount as number) < 1
+    || typeof cp.headHash !== "string" || !/^[0-9a-f]{64}$/i.test(cp.headHash)
+    || typeof cp.issuedAt !== "string" || !Number.isFinite(Date.parse(cp.issuedAt))
+    || sig.algorithm !== "Ed25519" || typeof sig.keyId !== "string" || !sig.keyId
+    || typeof sig.value !== "string" || !/^(?:[0-9a-f]{2}){64}$/i.test(sig.value)) {
+    throw new Error("INVALID_CHECKPOINT_SERVICE_RESPONSE");
+  }
+  return value as unknown as CheckpointEnvelope;
+}
+async function publishIndependentCheckpoint(
+  env: LockoutWorkerEnv,
+  checkpoint: { tenantId: string; streamId: string; recordCount: number; headHash: string }
+): Promise<CheckpointEnvelope> {
+  let response: Response;
+  try {
+    response = await env.CHECKPOINT_SERVICE.fetch(new Request("https://checkpoint.internal/v1/checkpoints/publish", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${env.CHECKPOINT_SERVICE_TOKEN}` },
+      body: JSON.stringify(checkpoint)
+    }));
+  } catch { throw new Error("CHECKPOINT_SERVICE_UNAVAILABLE"); }
+  if (!response.ok) throw new Error(response.status === 409 ? "CHECKPOINT_CONFLICT" : "CHECKPOINT_SERVICE_UNAVAILABLE");
+  let value: unknown;
+  try { value = await response.json(); } catch { throw new Error("INVALID_CHECKPOINT_SERVICE_RESPONSE"); }
+  return parseCheckpointEnvelope(value, checkpoint.tenantId, checkpoint.streamId);
+}
+async function latestIndependentCheckpoint(
+  env: LockoutWorkerEnv, tenantId: string, streamId: string
+): Promise<CheckpointEnvelope | null> {
+  let response: Response;
+  try {
+    response = await env.CHECKPOINT_SERVICE.fetch(new Request("https://checkpoint.internal/v1/checkpoints/latest", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${env.CHECKPOINT_SERVICE_TOKEN}` },
+      body: JSON.stringify({ tenantId, streamId })
+    }));
+  } catch { throw new Error("CHECKPOINT_SERVICE_UNAVAILABLE"); }
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error("CHECKPOINT_SERVICE_UNAVAILABLE");
+  let value: unknown;
+  try { value = await response.json(); } catch { throw new Error("INVALID_CHECKPOINT_SERVICE_RESPONSE"); }
+  return parseCheckpointEnvelope(value, tenantId, streamId);
+}
+
 function decisionRequest(value: Record<string, unknown>): DecisionRequest {
   const context = value.context;
   if (!isObject(context)) throw new TypeError("INVALID_CONTEXT");
@@ -539,6 +597,36 @@ export default {
     if (request.method === "GET" && url.pathname === "/health") {
       return json({ status: "ok", service: "lockout-edge", protocol: "lockout-evidence/v1" });
     }
+    if (request.method === "POST" && url.pathname === "/v1/evidence/checkpoints/publish") {
+      try {
+        const authorization = request.headers.get("authorization");
+        if (!authorization) throw new AuthError("UNAUTHENTICATED");
+        const authResponse = await env.AUTH_SERVICE.fetch(new Request("https://auth.internal/v1/admin-principal", { headers: { authorization } }));
+        if (authResponse.status === 401 || authResponse.status === 403) throw new AuthError("UNAUTHENTICATED");
+        if (!authResponse.ok) throw new Error("AUTH_SERVICE_UNAVAILABLE");
+        const admin: unknown = await authResponse.json();
+        if (!isObject(admin) || !Array.isArray(admin.roles) || !admin.roles.includes("evidence:anchor")) throw new AuthError("UNAUTHENTICATED");
+        const tenantId = text(admin.tenantId, "anchor_tenant");
+        const streamId = text((await readJson(request)).streamId, "stream_id");
+        const name = await streamObjectName(tenantId, streamId);
+        const stub = env.EVIDENCE_STREAMS.get(env.EVIDENCE_STREAMS.idFromName(name));
+        const exported = await stub.exportEvidence(tenantId, streamId);
+        const anchored = await publishIndependentCheckpoint(env, exported.checkpoint);
+        if (anchored.checkpoint.recordCount !== exported.checkpoint.recordCount || anchored.checkpoint.headHash !== exported.checkpoint.headHash) {
+          throw new Error("INVALID_CHECKPOINT_SERVICE_RESPONSE");
+        }
+        return json({ status: "anchored", checkpoint: anchored });
+      } catch (error) {
+        if (error instanceof AuthError) return json({ error: error.message }, 401);
+        if (error instanceof TypeError || error instanceof RangeError) return json({ error: error.message }, 400);
+        if (error instanceof Error && error.message === "EVIDENCE_STREAM_EMPTY_OR_INVALID") return json({ error: "EVIDENCE_STREAM_NOT_FOUND" }, 404);
+        if (error instanceof Error && error.message === "EVIDENCE_EXPORT_TOO_LARGE") return json({ error: error.message }, 413);
+        if (error instanceof Error && error.message === "CHECKPOINT_CONFLICT") return json({ error: error.message }, 409);
+        if (error instanceof Error && /UNAVAILABLE/.test(error.message)) return json({ error: "UPSTREAM_UNAVAILABLE" }, 503);
+        if (error instanceof Error && error.message === "INVALID_CHECKPOINT_SERVICE_RESPONSE") return json({ error: error.message }, 502);
+        return json({ error: "CHECKPOINT_PUBLICATION_FAILED" }, 500);
+      }
+    }
     if (request.method === "POST" && url.pathname === "/v1/evidence/exports") {
       try {
         const authorization = request.headers.get("authorization");
@@ -557,10 +645,11 @@ export default {
         const name = await streamObjectName(tenantId, streamId);
         const stub = env.EVIDENCE_STREAMS.get(env.EVIDENCE_STREAMS.idFromName(name));
         const exported = await stub.exportEvidence(tenantId, streamId);
+        const anchoredCheckpoint = await latestIndependentCheckpoint(env, tenantId, streamId);
         return json({
           format: "lockout-evidence-bundle/v1", tenantId, streamId,
           exportedAt: new Date().toISOString(), records: exported.records,
-          checkpoint: exported.checkpoint
+          checkpoint: exported.checkpoint, anchoredCheckpoint
         });
       } catch (error) {
         if (error instanceof AuthError) return json({ error: error.message }, 401);
