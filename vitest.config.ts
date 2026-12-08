@@ -69,6 +69,7 @@ export default defineConfig({
             const authorization = request.headers.get("authorization");
             const adminMatch = authorization?.match(/^Bearer (.+)-policy-(author|reviewer|publisher)$/);
             const keyAdminMatch = authorization?.match(/^Bearer (.+)-key-admin$/);
+            const evidenceExportMatch = authorization?.match(/^Bearer (.+)-evidence-export$/);
             if (new URL(request.url).pathname === "/v1/admin-principal") {
               if (keyAdminMatch) return Response.json({
                 tenantId: keyAdminMatch[1], actorId: "integration-key-admin", roles: ["key:admin"]
