@@ -19,7 +19,9 @@ Rotation moves the old active key to verify-only and activates a new key. Revoca
 
 A Durable Object-backed tenant key registry now persists public-key metadata and the active-key pointer. Registration, rotation and revocation update the records, active pointer and a hash-chained audit event in one storage transaction. Rotation retains the previous key as verify-only; revocation removes an active key from new-signature eligibility. Audit reads validate sequence, previous-hash linkage and event hashes.
 
-The Worker exports the SQLite-backed key registry Durable Object and Wrangler declares its namespace/migration. Local workerd integration tests exercise registration and rotation against real Durable Object storage. The registry stores public key metadata only; it does not store private keys. It is not yet connected to the external signer service or an authenticated key-administration API. Real administrator authorization, service routing, managed KMS/HSM custody, dated trust snapshots and staging deployment remain production gates.
+The Worker exports the SQLite-backed key registry Durable Object and Wrangler declares its namespace/migration. Local workerd integration tests exercise registration and rotation against real Durable Object storage. The registry stores public key metadata only; it does not store private keys. The edge Worker now invokes the signer service core inside the evidence Durable Object, resolves active key metadata from this registry, and delegates the actual private-key operation to the external `KEY_CUSTODY` binding. The signer verifies the returned signature against the registered public key before allowing the evidence append. Revocation audit entries bind a fingerprint of the reason without persisting the raw reason text.
+
+Real administrator authorization at the custody provider, managed KMS/HSM custody, dated trust snapshots, configured Cloudflare service bindings, and staging deployment remain production gates.
 
 ## Signer service boundary
 
