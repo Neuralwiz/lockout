@@ -3,6 +3,8 @@ import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
 
 const signerKeys = new Map<string, CryptoKeyPair>();
+const custodyKeys = new Map<string, CryptoKeyPair>();
+const custodyIdempotency = new Map<string, string>();
 for (const tenantId of ["integration-tenant", "integration-tenant-b"]) {
   signerKeys.set(tenantId, await webcrypto.subtle.generateKey(
     { name: "Ed25519" },
@@ -96,7 +98,7 @@ export default defineConfig({
             }
             const signingTenant = input.keyId === "mismatch-custody-key"
               ? "integration-tenant-b" : input.tenantId;
-            const keyPair = signerKeys.get(signingTenant);
+            const keyPair = custodyKeys.get(input.keyId) ?? signerKeys.get(signingTenant);
             if (!keyPair) return new Response(null, { status: 404 });
             const domain = new TextEncoder().encode("LOCKOUT:SIGNATURE:V1\0");
             const message = new TextEncoder().encode(input.hash);
