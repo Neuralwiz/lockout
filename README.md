@@ -1,11 +1,11 @@
 # Lockout
 
-Lockout is an independent Trust Infrastructure product for deterministic edge policy enforcement and independently verifiable evidence.
+Lockout is an independent Trust Infrastructure product for deterministic edge policy decisions and independently verifiable evidence.
 
 The initial product boundary is deliberately narrow:
 
 1. Evaluate an explicitly versioned policy deterministically.
-2. Enforce the resulting decision at an application edge.
+2. Return the decision to the customer integration; enforcement must be acknowledged separately.
 3. Produce a tenant-scoped, tamper-evident evidence record.
 4. Verify evidence independently of the writer.
 5. Export evidence without requiring the verifier to trust Lockout's database.
@@ -14,7 +14,9 @@ The initial product boundary is deliberately narrow:
 
 ## Status
 
-This repository is being bootstrapped. Interfaces and protocol details are versioned and subject to review. Nothing in this initial foundation should be treated as a production compliance certification.
+The repository contains a tested policy/proof foundation, tenant runtime, compare-and-append Durable Object storage adapter, independent verifier, key lifecycle primitives, and a Cloudflare Worker entrypoint with SQLite Durable Object configuration.
+
+The Worker is an integration scaffold until real authentication, policy, and isolated signer service bindings are configured. It has not been deployed. Nothing in this foundation should be treated as a production compliance certification.
 
 ## Principles
 
@@ -28,27 +30,31 @@ This repository is being bootstrapped. Interfaces and protocol details are versi
 
 ## Repository map
 
-- `packages/proof-core`: portable Web Crypto evidence primitives and independent verification.
-- `packages/policy-engine`: deterministic policy model and evaluator.
-- `apps/edge-worker`: reserved for the Cloudflare edge adapter; not yet implemented.
-- `docs/`: architecture, protocol, security model, roadmap, and operating assumptions.
+- `packages/proof-core`: canonical evidence records, Web Crypto primitives, hash chains, and checkpoint-aware verification.
+- `packages/policy-engine`: deterministic policy model, evaluator, and immutable approval/publish lifecycle.
+- `packages/runtime`: tenant-scoped decision/enforcement lifecycle and atomic append contract.
+- `packages/key-management`: pure tenant key lifecycle state transitions; not a production key custody service.
+- `packages/verifier`: portable evidence bundle parser and independent cryptographic verifier.
+- `packages/worker`: Cloudflare Worker API and per-stream Durable Object class.
+- `wrangler.jsonc`: SQLite-backed Durable Object namespace and migration configuration.
+- `docs/`: architecture, protocol, security model, service contracts, and deployment gates.
 
 ## Development
 
 Requires Node.js 22.16+.
 
-```sh
+~~~sh
 npm install
-npm test
-npm run typecheck
-npm run build
-```
+npm run check
+~~~
 
-## Current limitations
+## Current production gates
 
-- The first protocol slice provides signed, hash-linked records, not external timestamping or immutable archival.
-- Key custody, rotation, revocation, tenant provisioning, durable sequencing, and R2 retention are not yet production implementations.
+- Real auth, published-policy, and signer service bindings are not yet connected. Their required contracts are documented in [docs/WORKER-INTEGRATION.md](docs/WORKER-INTEGRATION.md).
+- Private-key custody, authenticated administration, atomic production rotation, revocation history, and dated trust snapshots remain unimplemented.
+- Cloudflare Vitest integration tests and a live staging deployment are still required; current CI uses unit tests and transactionally faithful storage fakes.
+- Independent checkpoints must be published and retained outside the same untrusted export before they can detect coordinated truncation or rollback.
+- R2 export/retention and customer-controlled archival are not yet implemented.
 - The policy engine is a small deterministic foundation, not a legal rules library.
-- Independent verification proves only the claims and inputs encoded in the evidence format.
 
-See [docs/ROADMAP.md](docs/ROADMAP.md) and [docs/SECURITY.md](docs/SECURITY.md).
+See [docs/ROADMAP.md](docs/ROADMAP.md), [docs/SECURITY.md](docs/SECURITY.md), and [docs/WORKER-INTEGRATION.md](docs/WORKER-INTEGRATION.md).
