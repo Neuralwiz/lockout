@@ -82,3 +82,4 @@ export async function buildTenantVerificationKeys(
 }
 
 export * from "./signer-service.js";
+export * from "./durable-registry.js";
