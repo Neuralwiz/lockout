@@ -196,7 +196,7 @@ function createAdminKeyService(env: LockoutWorkerEnv): { fetch(request: Request)
       revoke: async (input) => (await registryFor(input.tenantId)).revokeKey(input)
     },
     custody: {
-      createKey: async (tenantId) => {
+      createKey: async (tenantId, idempotencyKey) => {
         const response = await env.KEY_CUSTODY.fetch(new Request("https://custody.internal/v1/keys/create", {
           method: "POST",
           headers: { "content-type": "application/json", authorization: `Bearer ${env.KEY_CUSTODY_TOKEN}` },
