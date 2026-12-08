@@ -28,9 +28,10 @@ These functions are policy primitives, not a production key service. They do not
 - permits new signatures only for keys in the active state;
 - accepts only lowercase 32-byte SHA-256 evidence hashes;
 - delegates private-key operations to a custody interface that receives tenant id and key id;
+- verifies the returned signature against the tenant-scoped registered public key before returning it;
 - returns tenant id, key id, algorithm, and a strictly sized Ed25519 signature.
 
-The edge Worker independently checks the tenant, key id, algorithm, and signature shape returned by the signer. Contract tests exercise unauthenticated calls, cross-tenant registry responses, malformed hashes, and attempts to sign with verify-only keys.
+The edge Worker independently checks the tenant, key id, algorithm, and signature shape returned by the signer. Contract tests exercise unauthenticated calls, cross-tenant registry responses, malformed hashes, attempts to sign with verify-only keys, and cryptographically invalid custody output.
 
 This is a hardened service core and an explicit custody/registry contract, not yet a deployable production signer. The repository does not yet include durable key-registry persistence, authenticated administrator workflows, atomic key rotation, a concrete KMS/HSM adapter, or a Cloudflare deployment for the signer. Do not store tenant private keys in the general edge Worker or substitute an in-memory key map in production.
 
