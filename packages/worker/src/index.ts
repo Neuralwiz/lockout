@@ -282,6 +282,13 @@ export default {
       if (error instanceof Error && error.message === "DURABLE_OBJECT_SCOPE_MISMATCH") {
         return json({ error: error.message }, 403);
       }
+      if (error instanceof Error && (
+        error.message === "INVALID_SIGNER_RESPONSE"
+        || error.message === "INVALID_PUBLISHED_POLICY_RESPONSE"
+        || error.message === "INVALID_PUBLISHED_POLICY_RELEASE"
+      )) {
+        return json({ error: "UPSTREAM_INVALID_RESPONSE" }, 502);
+      }
       if (error instanceof Error && /SERVICE_UNAVAILABLE/.test(error.message)) {
         return json({ error: "UPSTREAM_UNAVAILABLE" }, 503);
       }
