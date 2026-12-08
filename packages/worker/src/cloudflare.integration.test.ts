@@ -18,7 +18,7 @@ const worker = exports.default as unknown as {
 };
 const testEnv = env as unknown as { TEST_SIGNER_PUBLIC_KEY: string };
 
-function decisionRequest(token: string, idempotencyKey: string): Request {
+function decisionRequest(token: string, idempotencyKey: string, streamId: string): Request {
   return new Request("https://lockout.test/v1/decisions", {
     method: "POST",
     headers: {
@@ -27,7 +27,7 @@ function decisionRequest(token: string, idempotencyKey: string): Request {
     },
     body: JSON.stringify({
       tenantId: "must-be-ignored",
-      streamId: "policy-events",
+      streamId,
       idempotencyKey,
       policyId: "integration-policy",
       context: { feature: "chat", jurisdiction: "GB", ageBand: "adult" }
@@ -37,7 +37,7 @@ function decisionRequest(token: string, idempotencyKey: string): Request {
 
 describe("Cloudflare Workers integration", () => {
   it("executes a full decision and enforcement lifecycle through a real SQLite Durable Object", async () => {
-    const firstResponse = await worker.fetch(decisionRequest("Bearer integration-user-token", "integration-decision-1"));
+    const firstResponse = await worker.fetch(decisionRequest("Bearer integration-user-token", "integration-decision-1", "lifecycle-events"));
     expect(firstResponse.status).toBe(200);
     const first = await firstResponse.json() as WorkerResponse;
     expect(first.decision?.effect).toBe("allow");
@@ -55,7 +55,7 @@ describe("Cloudflare Workers integration", () => {
       publicKey
     )).resolves.toBe(true);
 
-    const retryResponse = await worker.fetch(decisionRequest("Bearer integration-user-token", "integration-decision-1"));
+    const retryResponse = await worker.fetch(decisionRequest("Bearer integration-user-token", "integration-decision-1", "lifecycle-events"));
     expect(retryResponse.status).toBe(200);
     const retry = await retryResponse.json() as WorkerResponse;
     expect(retry.evidence.hash).toBe(first.evidence.hash);
@@ -68,7 +68,7 @@ describe("Cloudflare Workers integration", () => {
         "content-type": "application/json"
       },
       body: JSON.stringify({
-        streamId: "policy-events",
+        streamId: "lifecycle-events",
         idempotencyKey: "integration-ack-1",
         decisionHash: first.evidence.hash,
         outcome: "enforced",
@@ -82,8 +82,8 @@ describe("Cloudflare Workers integration", () => {
   });
 
   it("keeps identical stream names isolated across authenticated tenants", async () => {
-    const aResponse = await worker.fetch(decisionRequest("Bearer integration-user-token", "tenant-isolation-key"));
-    const bResponse = await worker.fetch(decisionRequest("Bearer integration-tenant-b-token", "tenant-isolation-key"));
+    const aResponse = await worker.fetch(decisionRequest("Bearer integration-user-token", "tenant-isolation-key", "tenant-isolation-events"));
+    const bResponse = await worker.fetch(decisionRequest("Bearer integration-tenant-b-token", "tenant-isolation-key", "tenant-isolation-events"));
     expect(aResponse.status).toBe(200);
     expect(bResponse.status).toBe(200);
     const a = await aResponse.json() as WorkerResponse;
