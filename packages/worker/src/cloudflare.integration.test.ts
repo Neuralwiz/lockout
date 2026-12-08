@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { env, exports } from "cloudflare:workers";
-import { importRawPublicKey, verifyEvidenceSignature } from "@lockout/proof-core";
+import {
+  exportRawPublicKey, generateEphemeralEd25519KeyPair,
+  importRawPublicKey, verifyEvidenceSignature
+} from "@lockout/proof-core";
+import { createPolicyDraft, approvePolicyRelease, publishPolicyRelease } from "@lockout/policy-engine";
+import { registerTenantKey } from "@lockout/key-management";
 
 interface WorkerResponse {
   decision?: { effect: string };
@@ -16,9 +21,29 @@ interface WorkerResponse {
 const worker = exports.default as unknown as {
   fetch(request: Request): Promise<Response>;
 };
+interface RegistryStub {
+  createDraft(release: Awaited<ReturnType<typeof createPolicyDraft>>): Promise<boolean>;
+  getRelease(tenantId: string, releaseId: string): Promise<Awaited<ReturnType<typeof createPolicyDraft>> | null>;
+  getPublishedPolicy(tenantId: string, policyId: string): Promise<Awaited<ReturnType<typeof createPolicyDraft>> | null>;
+  transitionRelease(tenantId: string, releaseId: string, expectedStatus: "draft" | "approved" | "published" | "retired",
+    next: Awaited<ReturnType<typeof createPolicyDraft>>, actorId: string): Promise<boolean>;
+  listPolicyAudit(tenantId: string): Promise<Array<{ sequence: number; action: string; actorId: string }>>;
+  registerKey(record: ReturnType<typeof registerTenantKey>, actorId: string): Promise<boolean>;
+  getActiveKey(tenantId: string): Promise<ReturnType<typeof registerTenantKey> | null>;
+  getKey(tenantId: string, keyId: string): Promise<ReturnType<typeof registerTenantKey> | null>;
+  rotateKey(input: { tenantId: string; currentKeyId: string; next: ReturnType<typeof registerTenantKey>;
+    changedAt: string; actorId: string }): Promise<boolean>;
+  listKeyAudit(tenantId: string): Promise<Array<{ sequence: number; action: string; actorId: string }>>;
+}
+interface RegistryNamespace {
+  idFromName(name: string): unknown;
+  get(id: unknown): RegistryStub;
+}
 const testEnv = env as unknown as {
   TEST_SIGNER_PUBLIC_KEY_A: string;
   TEST_SIGNER_PUBLIC_KEY_B: string;
+  POLICY_REGISTRIES: RegistryNamespace;
+  KEY_REGISTRIES: RegistryNamespace;
 };
 
 function decisionRequest(token: string, idempotencyKey: string, streamId: string): Request {
@@ -92,6 +117,77 @@ describe("Cloudflare Workers integration", () => {
     ));
     expect(response.status).toBe(502);
     await expect(response.json()).resolves.toEqual({ error: "UPSTREAM_INVALID_RESPONSE" });
+  });
+
+  it("persists policy releases and their audit chain in a SQLite-backed Durable Object", async () => {
+    const registry = testEnv.POLICY_REGISTRIES.get(
+      testEnv.POLICY_REGISTRIES.idFromName("integration-policy-tenant")
+    );
+    const document = {
+      policyId: "durable-policy",
+      version: "v1",
+      defaultEffect: "deny" as const,
+      defaultReasonCode: "DEFAULT_DENY",
+      rules: [{
+        id: "allow-adults", priority: 1, feature: "chat", ageBands: ["adult" as const],
+        effect: "allow" as const, reasonCode: "ADULT_ALLOWED"
+      }]
+    };
+    const draft = await createPolicyDraft({
+      tenantId: "integration-policy-tenant", releaseId: "durable-release",
+      document, createdBy: "author", createdAt: "2026-12-08T10:00:00.000Z"
+    });
+    expect(await registry.createDraft(draft)).toBe(true);
+    expect(await registry.createDraft(draft)).toBe(false);
+    const approved = await approvePolicyRelease(draft, "reviewer", "2026-12-08T10:01:00.000Z");
+    expect(await registry.transitionRelease(
+      "integration-policy-tenant", draft.releaseId, "draft", approved, "reviewer"
+    )).toBe(true);
+    const published = await publishPolicyRelease(approved, "2026-12-08T10:02:00.000Z");
+    expect(await registry.transitionRelease(
+      "integration-policy-tenant", draft.releaseId, "approved", published, "publisher"
+    )).toBe(true);
+    expect(await registry.getPublishedPolicy("integration-policy-tenant", "durable-policy"))
+      .toMatchObject({ status: "published", releaseId: "durable-release" });
+    await expect(registry.getRelease("other-tenant", "durable-release"))
+      .rejects.toThrow("DURABLE_OBJECT_SCOPE_MISMATCH");
+    const audit = await registry.listPolicyAudit("integration-policy-tenant");
+    expect(audit.map((event) => event.action)).toEqual([
+      "draft.created", "release.approved", "release.published"
+    ]);
+    expect(audit.map((event) => event.actorId)).toEqual(["author", "reviewer", "publisher"]);
+  });
+
+  it("persists key registration and atomic rotation in a separate SQLite-backed Durable Object", async () => {
+    const registry = testEnv.KEY_REGISTRIES.get(
+      testEnv.KEY_REGISTRIES.idFromName("integration-key-tenant")
+    );
+    const firstPair = await generateEphemeralEd25519KeyPair();
+    const nextPair = await generateEphemeralEd25519KeyPair();
+    const first = registerTenantKey({
+      tenantId: "integration-key-tenant", keyId: "durable-key-1",
+      publicKeyHex: await exportRawPublicKey(firstPair.publicKey),
+      createdAt: "2026-12-08T10:00:00.000Z"
+    });
+    const next = registerTenantKey({
+      tenantId: "integration-key-tenant", keyId: "durable-key-2",
+      publicKeyHex: await exportRawPublicKey(nextPair.publicKey),
+      createdAt: "2026-12-08T11:00:00.000Z"
+    });
+    expect(await registry.registerKey(first, "key-admin")).toBe(true);
+    expect(await registry.getActiveKey("integration-key-tenant")).toMatchObject({ keyId: "durable-key-1" });
+    expect(await registry.rotateKey({
+      tenantId: "integration-key-tenant", currentKeyId: "durable-key-1", next,
+      changedAt: "2026-12-08T11:00:00.000Z", actorId: "key-rotator"
+    })).toBe(true);
+    expect(await registry.getActiveKey("integration-key-tenant")).toMatchObject({ keyId: "durable-key-2" });
+    expect(await registry.getKey("integration-key-tenant", "durable-key-1"))
+      .toMatchObject({ status: "verify_only" });
+    await expect(registry.getActiveKey("another-tenant"))
+      .rejects.toThrow("DURABLE_OBJECT_SCOPE_MISMATCH");
+    const audit = await registry.listKeyAudit("integration-key-tenant");
+    expect(audit.map((event) => event.action)).toEqual(["key.registered", "key.rotated"]);
+    expect(audit.map((event) => event.actorId)).toEqual(["key-admin", "key-rotator"]);
   });
 
   it("keeps identical stream names isolated across authenticated tenants", async () => {
