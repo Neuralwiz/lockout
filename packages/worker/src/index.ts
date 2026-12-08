@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import type { PolicyContext, PolicyRelease, PolicyReleaseStatus } from "@lockout/policy-engine";
+import { createSignerService } from "@lockout/key-management";
 import type { EvidenceHashSigner } from "@lockout/proof-core";
 import { LockoutRuntime } from "@lockout/runtime";
 import type { AuthenticatedPrincipal, DecisionRequest, EnforcementAcknowledgement } from "@lockout/runtime";
@@ -13,7 +14,9 @@ import {
   DurableTenantKeyRegistry,
   type KeyDurableStorage,
   type TenantKeyRecord,
-  type KeyAuditEvent
+  type KeyAuditEvent,
+  type SignerKeyRegistry,
+  type TenantPrivateKeyCustody
 } from "@lockout/key-management";
 
 interface ServiceBinding {
@@ -41,6 +44,8 @@ export interface LockoutWorkerEnv {
   readonly SIGNER_SERVICE: ServiceBinding;
   readonly POLICY_SERVICE_TOKEN: string;
   readonly SIGNER_SERVICE_TOKEN: string;
+  readonly KEY_CUSTODY: ServiceBinding;
+  readonly KEY_CUSTODY_TOKEN: string;
 }
 
 const MAX_BODY_BYTES = 32 * 1024;
@@ -256,70 +261,92 @@ export class LockoutEvidenceDurableObject extends DurableObject<LockoutWorkerEnv
     });
   }
 
+  private async tenantRegistryName(tenantId: string): Promise<string> {
+    const bytes = new TextEncoder().encode(`LOCKOUT:TENANT-REGISTRY:V1\\0${tenantId}`);
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+    return `lockout-registry-v1-${Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+  }
+
   private runtime(tenantId: string, streamId: string): LockoutRuntime {
     const policies = {
       getPublishedPolicy: async (requestedTenant: string, policyId: string): Promise<PolicyRelease | null> => {
         if (requestedTenant !== tenantId) throw new Error("DURABLE_OBJECT_SCOPE_MISMATCH");
-        const response = await this.env.POLICY_SERVICE.fetch(new Request(
-          "https://policy.internal/v1/published-policy",
-          {
-            method: "POST",
-            headers: {
-              "content-type": "application/json",
-              authorization: `Bearer ${this.env.POLICY_SERVICE_TOKEN}`
-            },
-            body: JSON.stringify({ tenantId, policyId })
-          }
-        ));
-        if (response.status === 404) return null;
-        if (!response.ok) throw new Error("POLICY_SERVICE_UNAVAILABLE");
-        const release: unknown = await response.json();
-        if (!isObject(release) || release.tenantId !== tenantId || !isObject(release.document)
-          || release.document.policyId !== policyId || release.status !== "published") {
+        const name = await this.tenantRegistryName(tenantId);
+        const registry = this.env.POLICY_REGISTRIES.get(this.env.POLICY_REGISTRIES.idFromName(name));
+        const release = await registry.getPublishedPolicy(tenantId, policyId) as PolicyRelease | null;
+        if (!release) return null;
+        if (release.tenantId !== tenantId || release.document.policyId !== policyId || release.status !== "published") {
           throw new Error("INVALID_PUBLISHED_POLICY_RESPONSE");
         }
-        return release as unknown as PolicyRelease;
+        return release;
       }
     };
+    const namePromise = this.tenantRegistryName(tenantId);
+    const registry: SignerKeyRegistry = {
+      getActiveKey: async (requestedTenant) => {
+        if (requestedTenant !== tenantId) throw new Error("DURABLE_OBJECT_SCOPE_MISMATCH");
+        const name = await namePromise;
+        const stub = this.env.KEY_REGISTRIES.get(this.env.KEY_REGISTRIES.idFromName(name));
+        return await stub.getActiveKey(tenantId) as TenantKeyRecord | null;
+      },
+      getKey: async (requestedTenant, keyId) => {
+        if (requestedTenant !== tenantId) throw new Error("DURABLE_OBJECT_SCOPE_MISMATCH");
+        const name = await namePromise;
+        const stub = this.env.KEY_REGISTRIES.get(this.env.KEY_REGISTRIES.idFromName(name));
+        return await stub.getKey(tenantId, keyId) as TenantKeyRecord | null;
+      }
+    };
+    const custody: TenantPrivateKeyCustody = {
+      sign: async (input) => {
+        if (input.tenantId !== tenantId) throw new Error("CUSTODY_TENANT_SCOPE_MISMATCH");
+        const response = await this.env.KEY_CUSTODY.fetch(new Request("https://custody.internal/v1/sign", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${this.env.KEY_CUSTODY_TOKEN}`
+          },
+          body: JSON.stringify(input)
+        }));
+        if (!response.ok) throw new Error("KEY_CUSTODY_UNAVAILABLE");
+        const result: unknown = await response.json();
+        if (!isObject(result) || typeof result.signature !== "string") {
+          throw new Error("INVALID_CUSTODY_RESPONSE");
+        }
+        return result.signature;
+      }
+    };
+    const signer = createSignerService({
+      // This service instance is private to the evidence Durable Object. Its only
+      // caller is this runtime adapter; customer requests cannot reach it directly.
+      authorizeServiceRequest: async () => true,
+      registry,
+      custody
+    });
     const keys = {
       getActiveSigner: async (requestedTenant: string): Promise<EvidenceHashSigner> => {
         if (requestedTenant !== tenantId) throw new Error("DURABLE_OBJECT_SCOPE_MISMATCH");
-        const headers = {
-          authorization: `Bearer ${this.env.SIGNER_SERVICE_TOKEN}`,
-          "content-type": "application/json"
-        };
-        const keyResponse = await this.env.SIGNER_SERVICE.fetch(new Request(
-          "https://signer.internal/v1/active-key",
-          { method: "POST", headers, body: JSON.stringify({ tenantId }) }
-        ));
-        if (!keyResponse.ok) throw new Error("SIGNER_SERVICE_UNAVAILABLE");
-        const keyValue: unknown = await keyResponse.json();
-        if (!isObject(keyValue)
-          || keyValue.tenantId !== tenantId
-          || keyValue.algorithm !== "Ed25519"
-          || keyValue.status !== "active") {
+        const activeResponse = await signer.fetch(new Request("https://signer.internal/v1/active-key", {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ tenantId })
+        }));
+        if (!activeResponse.ok) throw new Error("SIGNER_SERVICE_UNAVAILABLE");
+        const active: unknown = await activeResponse.json();
+        if (!isObject(active) || active.tenantId !== tenantId || active.algorithm !== "Ed25519" || active.status !== "active") {
           throw new Error("INVALID_SIGNER_RESPONSE");
         }
-        const keyId = text(keyValue.keyId, "signing_key_id");
+        const keyId = text(active.keyId, "signing_key_id");
         return {
           keyId,
           sign: async (hash: string) => {
-            if (!/^[0-9a-f]{64}$/.test(hash)) throw new Error("INVALID_SIGNING_HASH");
-            const response = await this.env.SIGNER_SERVICE.fetch(new Request(
-              "https://signer.internal/v1/sign",
-              { method: "POST", headers, body: JSON.stringify({ tenantId, keyId, hash }) }
-            ));
+            const response = await signer.fetch(new Request("https://signer.internal/v1/sign", {
+              method: "POST", headers: { "content-type": "application/json" },
+              body: JSON.stringify({ tenantId, keyId, hash })
+            }));
             if (!response.ok) throw new Error("SIGNER_SERVICE_UNAVAILABLE");
             const result: unknown = await response.json();
-            if (!isObject(result)
-              || result.tenantId !== tenantId
-              || result.keyId !== keyId
-              || result.algorithm !== "Ed25519") {
-              throw new Error("INVALID_SIGNER_RESPONSE");
-            }
-            const signature = text(result.signature, "signature", 128);
-            if (!/^(?:[0-9a-f]{2}){64}$/i.test(signature)) throw new Error("INVALID_SIGNER_RESPONSE");
-            return signature.toLowerCase();
+            if (!isObject(result) || result.tenantId !== tenantId || result.keyId !== keyId
+              || result.algorithm !== "Ed25519") throw new Error("INVALID_SIGNER_RESPONSE");
+            return text(result.signature, "signature", 128).toLowerCase();
           }
         };
       }
