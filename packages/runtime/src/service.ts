@@ -1,4 +1,4 @@
-import { canonicalize, createEvidenceRecord, sha256 } from "@lockout/proof-core";
+import { canonicalize, createEvidenceRecordWithSigner, sha256 } from "@lockout/proof-core";
 import { evaluatePolicy, fingerprintPolicy } from "@lockout/policy-engine";
 import type { JsonValue } from "@lockout/proof-core";
 import type { EvidenceInput } from "@lockout/proof-core";
@@ -81,17 +81,17 @@ export class LockoutRuntime {
     const requestHash = await sha256(new TextEncoder().encode(canonicalize(toJson({
       tenantId, streamId, policyId, policyVersion, payload
     }))));
-    const key = await this.keys.getActiveSigningKey(tenantId);
-    requireText(key.keyId, "signing key id");
+    const signer = await this.keys.getActiveSigner(tenantId);
+    requireText(signer.keyId, "signing key id");
     const eventType = payload.kind;
     const input: Omit<EvidenceInput, "recordedAt"> = {
       tenantId, streamId, eventType, policyId, policyVersion, payload
     };
     const result = await this.store.appendAtomically({
       tenantId, streamId, idempotencyKey, requestHash,
-      create: async ({ sequence, previousHash }) => createEvidenceRecord({
+      create: async ({ sequence, previousHash }) => createEvidenceRecordWithSigner({
         ...input, recordedAt: this.now().toISOString()
-      }, { sequence, previousHash, keyId: key.keyId, privateKey: key.privateKey })
+      }, { sequence, previousHash, signer })
     });
     return { evidence: result.record };
   }
