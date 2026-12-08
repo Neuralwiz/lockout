@@ -83,6 +83,9 @@ export default defineConfig({
               if (evidenceExportMatch) return Response.json({
                 tenantId: evidenceExportMatch[1], actorId: "integration-evidence-exporter", roles: ["evidence:export"]
               });
+              if (evidenceAnchorMatch) return Response.json({
+                tenantId: evidenceAnchorMatch[1], actorId: "integration-evidence-anchorer", roles: ["evidence:anchor"]
+              });
               if (!adminMatch) return new Response(null, { status: 401 });
               return Response.json({
                 tenantId: adminMatch[1],
