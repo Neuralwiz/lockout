@@ -78,6 +78,29 @@ describe("durable policy repository", () => {
     expect(events.map((event) => event.actorId)).toEqual(["author", "reviewer", "publisher", "retirer"]);
   });
 
+  it("rejects forged draft fingerprints and skipped lifecycle transitions", async () => {
+    const storage = new MemoryDurableStorage();
+    const repository = new DurablePolicyReleaseRepository(storage, "tenant-a");
+    const draft = await createPolicyDraft({
+      tenantId: "tenant-a", releaseId: "forged-release", document: policy,
+      createdBy: "author", createdAt: "2026-12-08T10:00:00.000Z"
+    });
+    await expect(repository.create({ ...draft, contentHash: "00".repeat(32) }))
+      .rejects.toThrow("POLICY_DRAFT_INVALID");
+    expect(await repository.create(draft)).toBe(true);
+    const forgedPublished = {
+      ...draft, status: "published" as const,
+      approval: { approverId: "reviewer", approvedAt: "2026-12-08T10:01:00.000Z", contentHash: draft.contentHash },
+      publishedAt: "2026-12-08T10:02:00.000Z"
+    };
+    expect(await repository.transition(
+      "tenant-a", draft.releaseId, "draft", forgedPublished, "publisher"
+    )).toBe(false);
+    expect(await repository.getPublished("tenant-a", "content-safety")).toBeNull();
+    expect((await repository.listAudit("tenant-a")).map((event) => event.action))
+      .toEqual(["draft.created"]);
+  });
+
   it("prevents two concurrent releases from becoming active for the same policy", async () => {
     const storage = new MemoryDurableStorage();
     const repository = new DurablePolicyReleaseRepository(storage, "tenant-a");
