@@ -23,6 +23,7 @@ async function setup() {
   const store = new InMemoryEvidenceStore();
   const keyPairs = new Map<string, CryptoKeyPair>();
   const signerCalls = { count: 0 };
+  const policyCalls = { count: 0 };
   for (const tenantId of ["tenant-a", "tenant-b"]) {
     keyPairs.set(tenantId, await generateEphemeralEd25519KeyPair());
   }
@@ -32,6 +33,7 @@ async function setup() {
   ]);
   const runtime = new LockoutRuntime(
     { getPublishedPolicy: async (tenantId, policyId) => {
+      policyCalls.count += 1;
       const release = releases.get(tenantId);
       return release?.document.policyId === policyId ? release : null;
     } },
@@ -44,7 +46,7 @@ async function setup() {
     store,
     () => new Date("2026-12-08T12:00:00Z")
   );
-  return { runtime, store, keyPairs, signerCalls };
+  return { runtime, store, keyPairs, signerCalls, policyCalls, releases };
 }
 
 const principal = (tenantId: string) => ({ tenantId, subjectId: "authenticated-user-1" });
@@ -76,15 +78,19 @@ describe("tenant runtime", () => {
   });
 
   it("returns the original record for a retry and rejects idempotency-key reuse with changed input", async () => {
-    const { runtime, store, signerCalls } = await setup();
+    const { runtime, store, signerCalls, policyCalls, releases } = await setup();
     const first = await runtime.decide(principal("tenant-a"), request("stable-key"));
+    releases.delete("tenant-a");
     const retry = await runtime.decide(principal("tenant-a"), request("stable-key"));
     expect(retry.evidence.hash).toBe(first.evidence.hash);
+    expect(retry.decision).toEqual(first.decision);
     expect(signerCalls.count).toBe(1);
+    expect(policyCalls.count).toBe(1);
     await expect(runtime.decide(principal("tenant-a"), request("stable-key", "other-feature"))).rejects.toThrow("IDEMPOTENCY_CONFLICT");
     await expect(runtime.decide({ ...principal("tenant-a"), subjectId: "different-authenticated-user" }, request("stable-key")))
       .rejects.toThrow("IDEMPOTENCY_CONFLICT");
     expect(signerCalls.count).toBe(1);
+    expect(policyCalls.count).toBe(1);
     expect((await store.listForTest("tenant-a", "policy-events"))).toHaveLength(1);
   });
 
