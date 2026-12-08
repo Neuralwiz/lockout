@@ -1,6 +1,7 @@
 const encoder = new TextEncoder();
-const HASH_DOMAIN = encoder.encode("LOCKOUT:EVIDENCE:V1\\0");
-const SIGN_DOMAIN = encoder.encode("LOCKOUT:SIGNATURE:V1\\0");
+// The trailing NUL separates this protocol domain from every other hash/signature use.
+const HASH_DOMAIN = encoder.encode("LOCKOUT:EVIDENCE:V1\0");
+const SIGN_DOMAIN = encoder.encode("LOCKOUT:SIGNATURE:V1\0");
 
 function concatBytes(...parts: Uint8Array[]): Uint8Array {
   const output = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
@@ -32,7 +33,8 @@ export async function hashEvidence(canonicalBody: string): Promise<string> {
   return sha256(concatBytes(HASH_DOMAIN, encoder.encode(canonicalBody)));
 }
 
-export async function generateEd25519KeyPair(): Promise<CryptoKeyPair> {
+/** Generate an extractable ephemeral pair for tests and local fixtures only. */
+export async function generateEphemeralEd25519KeyPair(): Promise<CryptoKeyPair> {
   return crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]) as Promise<CryptoKeyPair>;
 }
 
