@@ -1,0 +1,79 @@
+# Cloudflare edge Worker integration
+
+## What is implemented
+
+The packages/worker entrypoint provides the first Worker boundary:
+
+- GET /health is a non-sensitive liveness endpoint.
+- POST /v1/decisions evaluates the tenant's exact published policy and records a policy.decision receipt.
+- POST /v1/enforcement-acknowledgements records a separate enforcement outcome against an existing decision receipt.
+- Authentication is delegated to the AUTH_SERVICE service binding. The Worker constructs AuthenticatedPrincipal only from that verified response; a tenant id in caller JSON is ignored.
+- Stream Durable Object identity is a SHA-256 digest of authenticated tenant id and stream id. The object claims its tenant/stream scope on first use and rejects later mismatches.
+- The namespace uses the SQLite-backed Durable Object migration in wrangler.jsonc.
+
+## Required service bindings and secrets
+
+The Worker intentionally does not invent service names, credentials, or tenant key material. Before deployment, configure these service bindings in Cloudflare or extend wrangler.jsonc with the actual Worker names:
+
+| Binding | Contract |
+|---|---|
+| AUTH_SERVICE | Internal /v1/principal request; validates the incoming Authorization header and returns { tenantId, subjectId }; returns 401/403 for invalid credentials |
+| POLICY_SERVICE | POST /v1/published-policy; accepts { tenantId, policyId } and returns the exact immutable published release, or 404 |
+| SIGNER_SERVICE | POST /v1/active-key with { tenantId } returns { keyId }; POST /v1/sign accepts { tenantId, keyId, hash } and returns { signature } |
+
+Add secrets POLICY_SERVICE_TOKEN and SIGNER_SERVICE_TOKEN using Cloudflare secrets. The policy and signer services must validate these credentials, authorize tenant scope, and keep private keys inside the signer service. Service bindings alone are not a substitute for application-level authorization. The signer must sign only the protocol's evidence hash after validating tenant/key status; it must not accept arbitrary signing payloads.
+
+## Request contract
+
+Decision body:
+
+~~~json
+{
+  "streamId": "policy-events",
+  "idempotencyKey": "caller-generated-stable-key",
+  "policyId": "social-controls",
+  "context": {
+    "feature": "chat",
+    "jurisdiction": "GB",
+    "ageBand": "adult"
+  }
+}
+~~~
+
+Enforcement acknowledgement body:
+
+~~~json
+{
+  "streamId": "policy-events",
+  "idempotencyKey": "another-stable-key",
+  "decisionHash": "decision-record-hash",
+  "outcome": "enforced",
+  "integrationRef": "optional-customer-reference"
+}
+~~~
+
+Requests are limited to 32 KiB. Tenant identifiers are never accepted from request JSON. Responses use Cache-Control: no-store. The API does not claim enforcement when it has only evaluated a policy.
+
+## Transaction and signing boundary
+
+The Durable Object store now follows a compare-and-append protocol:
+
+1. Read the current stream head and idempotency entry.
+2. Build and sign a candidate record outside the storage transaction.
+3. Enter a short storage transaction, re-check idempotency and compare the current head to the observed head.
+4. Commit record, idempotency mapping, hash index, and stream head together only if the head is unchanged.
+5. If another request won the race, discard the candidate and sign again against the new head.
+
+This avoids network signing inside a storage transaction and preserves gap-free committed sequences. It can incur extra signer calls under contention; the signer should treat duplicate signatures as harmless.
+
+## Deployment status and remaining production gates
+
+The repository now contains a Worker entrypoint and SQLite Durable Object class configuration, but this is not yet a live deployment. Before production:
+
+- Bind real auth, policy, and signer services and implement their matching contracts.
+- Add Cloudflare Vitest integration tests using the actual Workers runtime, not only structural fakes.
+- Configure service-to-service authentication, rate limits, abuse controls, and CORS policy if browser clients need it.
+- Add authenticated checkpoint publishing, R2 export/retention, and dated key trust snapshots.
+- Run a staging deployment and test tenant isolation, concurrent appends, restore/PITR, signer outages, and key rotation.
+
+A green TypeScript/unit CI run does not mean these Cloudflare bindings exist or that the Worker is deployed.
