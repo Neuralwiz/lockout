@@ -17,7 +17,9 @@ The checkpoint should be published through a separate administrative or archival
 
 Rotation moves the old active key to verify-only and activates a new key. Revocation is terminal in this model.
 
-These functions are policy primitives, not a production key service. They do not persist state, authenticate administrators, protect private keys, atomically coordinate rotation with a signer, or write audit events. A production key service must perform those actions transactionally and maintain dated trust snapshots so historical verification can distinguish normal rotation from compromise.
+A Durable Object-backed tenant key registry now persists public-key metadata and the active-key pointer. Registration, rotation and revocation update the records, active pointer and a hash-chained audit event in one storage transaction. Rotation retains the previous key as verify-only; revocation removes an active key from new-signature eligibility. Audit reads validate sequence, previous-hash linkage and event hashes.
+
+The Worker exports the SQLite-backed key registry Durable Object and Wrangler declares its namespace/migration. Local workerd integration tests exercise registration and rotation against real Durable Object storage. The registry stores public key metadata only; it does not store private keys. It is not yet connected to the external signer service or an authenticated key-administration API. Real administrator authorization, service routing, managed KMS/HSM custody, dated trust snapshots and staging deployment remain production gates.
 
 ## Signer service boundary
 
