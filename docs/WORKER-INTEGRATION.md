@@ -14,19 +14,24 @@ The packages/worker entrypoint provides the first Worker boundary:
 
 ## Required service bindings and secrets
 
-The Worker intentionally does not invent service names, credentials, or tenant key material. Before deployment, configure these service bindings in Cloudflare or extend wrangler.jsonc with the actual Worker names:
+The Worker uses these external trust boundaries:
 
-The repository contains service cores for the policy and signer boundaries, plus persistent policy and key registry Durable Object adapters. The policy core exposes `POST /v1/drafts`, `POST /v1/releases/:releaseId/approve`, `POST /v1/releases/:releaseId/publish`, `POST /v1/releases/:releaseId/retire`, and the runtime lookup below. Its repository contract requires tenant-scoped reads and atomic compare-and-swap transitions. The policy Durable Object stores immutable releases, the active-policy pointer, and a hash-chained audit event in one transaction. The key registry Durable Object stores public key metadata, atomically rotates/revokes key state, and commits a separate hash-chained audit event in the same transaction. These DO adapters are exported and integration-tested, but are not yet wired to the external POLICY_SERVICE or SIGNER_SERVICE HTTP bindings. The signer core exposes the two signer routes below and delegates private-key operations to an injected custody provider.
-
-| Binding | Contract |
+| Binding / secret | Contract |
 |---|---|
-| AUTH_SERVICE | Internal /v1/principal request; validates the incoming Authorization header and returns { tenantId, subjectId }; returns 401/403 for invalid credentials |
-| POLICY_SERVICE | POST /v1/published-policy; accepts { tenantId, policyId } and returns the exact immutable published release, or 404 |
-| SIGNER_SERVICE | POST /v1/active-key with { tenantId } returns { tenantId, keyId, algorithm: "Ed25519", status: "active" }; POST /v1/sign accepts { tenantId, keyId, hash } and returns the same tenantId/keyId/algorithm plus a 64-byte hex signature |
+| `AUTH_SERVICE` | `POST /v1/principal` validates an end-user Authorization header and returns `{ tenantId, subjectId }`. `GET` is not used. |
+| `AUTH_SERVICE` (admin) | `/v1/admin-principal` validates the same credential and returns `{ tenantId, actorId, roles }`. Policy administration requires the explicit `policy:admin` role. |
+| `KEY_CUSTODY` | `POST /v1/sign` accepts only `{ tenantId, keyId, hash }` and returns `{ signature }`. The service must resolve a tenant-bound, non-exportable Ed25519 private key and must reject inactive/revoked key ids. |
+| `KEY_CUSTODY_TOKEN` | Cloudflare secret sent only from the evidence Durable Object to the private custody service. |
 
-Add secrets POLICY_SERVICE_TOKEN and SIGNER_SERVICE_TOKEN using Cloudflare secrets. The policy and signer services must validate these credentials, authorize tenant scope, and keep private keys inside the signer service. Service bindings alone are not a substitute for application-level authorization. The signer must sign only a lowercase 32-byte SHA-256 evidence hash after validating the authenticated service caller, tenant ownership, key id, and active key status; it must not accept arbitrary signing payloads. The Worker independently checks that both signer responses are bound to the requested tenant and key, and rejects non-Ed25519 or malformed signatures.
+The policy administration routes are now part of the edge Worker: `POST /v1/policies/drafts`, `POST /v1/policies/releases/:releaseId/approve`, `POST /v1/policies/releases/:releaseId/publish`, and `POST /v1/policies/releases/:releaseId/retire`. They authenticate an administrator through `AUTH_SERVICE /v1/admin-principal` and use the tenant's `POLICY_REGISTRIES` Durable Object for every read and atomic state transition. Tenant and actor identity are never accepted from the request body. The author cannot approve their own release.
+
+Decision evaluation now reads the exact published policy directly from the tenant-scoped `POLICY_REGISTRIES` Durable Object. Signing now runs through the signer service core inside the evidence Durable Object, backed by `KEY_REGISTRIES`; private-key operations are delegated to `KEY_CUSTODY`. The signer core verifies the custody signature against the registered tenant public key before returning it to the evidence stream.
+
+Configure `AUTH_SERVICE` and `KEY_CUSTODY` as Cloudflare service bindings using the actual deployed Worker service names, and configure `KEY_CUSTODY_TOKEN` as a secret. Do not substitute an in-memory production key map, store private key bytes in the edge Worker, or expose the internal signer core as a customer-facing route. Service bindings alone are not a substitute for application-level authorization.
 
 ## Request contract
+
+
 
 Decision body:
 
@@ -74,14 +79,16 @@ This avoids network signing inside a storage transaction and preserves gap-free 
 
 The test suite uses Cloudflare's Workers Vitest plugin and runs inside the local `workerd` runtime. It loads the real Wrangler configuration, instantiates the SQLite-backed Durable Object namespace, and exercises the HTTP Worker through its real binding.
 
-The integration fixture supplies local, deterministic service-binding implementations for authentication, published policy lookup, and Ed25519 signing. It verifies:
+The integration fixture supplies local, deterministic service-binding implementations for user/admin authentication and private-key custody. Policy lifecycle and public-key metadata are persisted through the real SQLite-backed tenant Durable Objects. It verifies:
 
 - authenticated tenant identity overrides any tenant id supplied in request JSON
 - the Worker reaches a real SQLite-backed Durable Object
 - decisions and enforcement acknowledgements share one ordered evidence stream
 - idempotent retries return the original receipt
 - Ed25519 signatures verify against the fixture's public key
-- a signer response carrying another tenant's key metadata fails closed before evidence is appended
+- policy admin requests ignore spoofed tenant/actor fields and block self-approval
+- ordinary authenticated users cannot access policy administration
+- invalid custody signatures fail closed before evidence is appended
 - equal stream names remain isolated across tenants
 - policy release creation, approval, publication, active lookup and audit reads use a real SQLite-backed Durable Object
 - key registration and atomic rotation use a separate SQLite-backed Durable Object
@@ -94,8 +101,8 @@ Run `npm run check` to execute typechecking, all unit and Workers-runtime tests,
 
 The repository now contains a Worker entrypoint and SQLite Durable Object class configuration, but this is not yet a live deployment. Before production:
 
-- Connect the policy admin/runtime service to POLICY_REGISTRIES and connect the signer registry to KEY_REGISTRIES.
-- Bind real auth, policy, and signer services and implement their matching contracts.
+- Bind a real authentication service implementing both principal contracts and a managed KMS/HSM-backed KEY_CUSTODY service.
+- Enforce service-level rate limits and authorization on the custody endpoint; only the Worker should be able to invoke it.
 - Add Cloudflare Vitest integration tests using the actual Workers runtime, not only structural fakes.
 - Configure service-to-service authentication, rate limits, abuse controls, and CORS policy if browser clients need it.
 - Add authenticated checkpoint publishing, R2 export/retention, and dated key trust snapshots.
