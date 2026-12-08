@@ -37,7 +37,7 @@ Real administrator authorization at the custody provider, managed KMS/HSM custod
 
 The edge Worker independently checks the tenant, key id, algorithm, and signature shape returned by the signer. Contract tests exercise unauthenticated calls, cross-tenant registry responses, malformed hashes, attempts to sign with verify-only keys, and cryptographically invalid custody output.
 
-This is a hardened service core and an explicit custody/registry contract, not yet a deployable production signer. The repository does not yet include durable key-registry persistence, authenticated administrator workflows, atomic key rotation, a concrete KMS/HSM adapter, or a Cloudflare deployment for the signer. Do not store tenant private keys in the general edge Worker or substitute an in-memory key map in production.
+The signer service core is integrated into the evidence Durable Object's local runtime path and backed by the durable tenant key registry. The registry supports atomic registration, rotation and revocation, with audit-chain verification. It is not exposed as a standalone public signer Worker. A real authenticated custody service, managed KMS/HSM adapter, key-administration workflow, dated trust snapshots, configured Cloudflare service bindings and staging deployment remain outstanding. Do not store tenant private keys in the general edge Worker or substitute an in-memory key map in production.
 
 ## Security semantics
 
