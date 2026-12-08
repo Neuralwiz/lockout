@@ -94,7 +94,12 @@ export class DurablePolicyReleaseRepository implements PolicyReleaseRepository {
     const releaseId = await this.storage.get<string>(this.activeKey(policyId));
     if (!releaseId) return null;
     const release = await this.get(tenantId, releaseId);
-    return release?.status === "published" && release.document.policyId === policyId ? release : null;
+    if (!release || release.status !== "published" || release.document.policyId !== policyId) return null;
+    if (!release.approval || release.approval.contentHash !== release.contentHash
+      || await fingerprintPolicy(release.document) !== release.contentHash) {
+      throw new Error("PUBLISHED_POLICY_INTEGRITY_FAILURE");
+    }
+    return release;
   }
 
   async transition(
