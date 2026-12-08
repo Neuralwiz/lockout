@@ -44,7 +44,10 @@ export type VerificationFailureCode =
   | "PREVIOUS_HASH_MISMATCH"
   | "HASH_MISMATCH"
   | "UNKNOWN_KEY"
-  | "SIGNATURE_INVALID";
+  | "SIGNATURE_INVALID"
+  | "CHECKPOINT_COUNT_MISMATCH"
+  | "CHECKPOINT_HEAD_MISMATCH"
+  | "CHECKPOINT_SCOPE_MISMATCH";
 
 export interface VerificationReport {
   readonly status: "verified" | "invalid";
