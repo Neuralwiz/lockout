@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { env, exports } from "cloudflare:workers";
 import {
   exportRawPublicKey, generateEphemeralEd25519KeyPair,
-  importRawPublicKey, verifyEvidenceSignature
+  importRawPublicKey, verifyEvidenceCheckpointSignature, verifyEvidenceSignature
 } from "@lockout/proof-core";
 import { createPolicyDraft, approvePolicyRelease, publishPolicyRelease } from "@lockout/policy-engine";
 import { registerTenantKey } from "@lockout/key-management";
@@ -280,6 +280,11 @@ describe("Cloudflare Workers integration", () => {
     expect(first.checkpoint.signature).toMatchObject({
       algorithm: "Ed25519", keyId: "integration-checkpoint-key-v1"
     });
+    const checkpointPublicKey = await importRawPublicKey(testEnv.TEST_CHECKPOINT_PUBLIC_KEY);
+    await expect(verifyEvidenceCheckpointSignature(
+      first.checkpoint.checkpoint as import("@lockout/proof-core").EvidenceCheckpointBody,
+      first.checkpoint.signature.value, checkpointPublicKey
+    )).resolves.toBe(true);
     const repeated = await publish();
     expect(repeated.status).toBe(200);
     await expect(repeated.json()).resolves.toEqual(first);
