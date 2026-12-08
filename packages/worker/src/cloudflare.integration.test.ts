@@ -33,7 +33,7 @@ interface RegistryStub {
   getKey(tenantId: string, keyId: string): Promise<ReturnType<typeof registerTenantKey> | null>;
   rotateKey(input: { tenantId: string; currentKeyId: string; next: ReturnType<typeof registerTenantKey>;
     changedAt: string; actorId: string }): Promise<boolean>;
-  listKeyAudit(tenantId: string): Promise<Array<{ sequence: number; action: string; actorId: string }>>;
+  listKeyAudit(tenantId: string): Promise<Array<{ sequence: number; action: string; actorId: string }>>;\n  revokeKey(input: { tenantId: string; keyId: string; revokedAt: string; reason: string; actorId: string }): Promise<boolean>;
 }
 interface RegistryNamespace {
   idFromName(name: string): unknown;
@@ -251,6 +251,49 @@ describe("Cloudflare Workers integration", () => {
     const audit = await registry.listKeyAudit("integration-key-tenant");
     expect(audit.map((event) => event.action)).toEqual(["key.registered", "key.rotated"]);
     expect(audit.map((event) => event.actorId)).toEqual(["key-admin", "key-rotator"]);
+  });
+
+  it("creates, rotates and revokes keys through authenticated Worker routes and custody", async () => {
+    const tenantId = "integration-key-admin-tenant";
+    const registryName = await registryObjectName(tenantId);
+    const registry = testEnv.KEY_REGISTRIES.get(testEnv.KEY_REGISTRIES.idFromName(registryName));
+    const adminHeaders = {
+      authorization: `Bearer ${tenantId}-key-admin`,
+      "content-type": "application/json"
+    };
+    const createdResponse = await worker.fetch(new Request("https://lockout.test/v1/keys", {
+      method: "POST", headers: adminHeaders,
+      body: JSON.stringify({ idempotencyKey: "create-key-operation-1" })
+    }));
+    expect(createdResponse.status).toBe(201);
+    const created = await createdResponse.json() as { keyId: string; status: string };
+    expect(created.status).toBe("active");
+    expect(await registry.getActiveKey(tenantId)).toMatchObject({ keyId: created.keyId, status: "active" });
+
+    const rotatedResponse = await worker.fetch(new Request(`https://lockout.test/v1/keys/${created.keyId}/rotate`, {
+      method: "POST", headers: adminHeaders,
+      body: JSON.stringify({ idempotencyKey: "rotate-key-operation-1" })
+    }));
+    expect(rotatedResponse.status).toBe(200);
+    const rotated = await rotatedResponse.json() as { activeKeyId: string };
+    expect(rotated.activeKeyId).not.toBe(created.keyId);
+    expect(await registry.getKey(tenantId, created.keyId)).toMatchObject({ status: "verify_only" });
+    expect(await registry.getActiveKey(tenantId)).toMatchObject({ keyId: rotated.activeKeyId, status: "active" });
+
+    const revokedResponse = await worker.fetch(new Request(`https://lockout.test/v1/keys/${rotated.activeKeyId}/revoke`, {
+      method: "POST", headers: adminHeaders,
+      body: JSON.stringify({ reason: "integration test revocation" })
+    }));
+    expect(revokedResponse.status).toBe(200);
+    expect(await registry.getKey(tenantId, rotated.activeKeyId)).toMatchObject({ status: "revoked" });
+    expect(await registry.getActiveKey(tenantId)).toBeNull();
+
+    const denied = await worker.fetch(new Request("https://lockout.test/v1/keys", {
+      method: "POST",
+      headers: { authorization: "Bearer integration-user-token", "content-type": "application/json" },
+      body: JSON.stringify({ idempotencyKey: "unauthorized-key-create" })
+    }));
+    expect(denied.status).toBe(401);
   });
 
   it("keeps identical stream names isolated across authenticated tenants", async () => {
