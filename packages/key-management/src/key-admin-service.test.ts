@@ -29,7 +29,7 @@ function fixture() {
     }
   };
   const custody = {
-    createKey: async (tenantId: string) => {
+    createKey: async (tenantId: string, _idempotencyKey: string) => {
       created += 1;
       return { tenantId, keyId: `custody-key-${created}`, algorithm: "Ed25519", publicKeyHex: "11".repeat(32) };
     },
@@ -40,7 +40,7 @@ function fixture() {
       ? { tenantId: "tenant-a", actorId: "operator-1" } : null,
     repository, custody, now: () => new Date("2026-12-08T12:00:00.000Z")
   });
-  const call = (path: string, body: unknown = {}, authorization = "Bearer key-admin") => service.fetch(new Request(`https://lockout.test${path}`, {
+  const call = (path: string, body: unknown = { idempotencyKey: "key-op-1" }, authorization = "Bearer key-admin") => service.fetch(new Request(`https://lockout.test${path}`, {
     method: "POST", headers: { authorization, "content-type": "application/json" },
     body: JSON.stringify(body)
   }));
@@ -60,7 +60,7 @@ describe("authenticated key custody lifecycle orchestration", () => {
   it("rotates by creating custody key first and atomically switching active metadata", async () => {
     const f = fixture();
     await f.call("/v1/keys");
-    const response = await f.call("/v1/keys/custody-key-1/rotate");
+    const response = await f.call("/v1/keys/custody-key-1/rotate", { idempotencyKey: "key-op-2" });
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toMatchObject({ previousKeyId: "custody-key-1", activeKeyId: "custody-key-2" });
     expect(f.keys.get("custody-key-1")?.status).toBe("verify_only");
