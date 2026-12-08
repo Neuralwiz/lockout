@@ -133,7 +133,7 @@ export default defineConfig({
               recordCount: input.recordCount, headHash: input.headHash,
               issuedAt: "2026-12-08T20:00:00.000Z"
             };
-            const domain = new TextEncoder().encode("LOCKOUT:CHECKPOINT:V1\\0");
+            const domain = new TextEncoder().encode("LOCKOUT:CHECKPOINT:V1\0");
             const message = new TextEncoder().encode(canonicalFixture(checkpoint));
             const payload = new Uint8Array(domain.length + message.length);
             payload.set(domain); payload.set(message, domain.length);
