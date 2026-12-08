@@ -38,7 +38,7 @@ async function appendAudit(
     actorId: input.actorId, occurredAt: input.occurredAt, contentHash: input.contentHash, previousHash
   };
   const hash = await sha256(new TextEncoder().encode(
-    `LOCKOUT:POLICY-AUDIT:V1\\0${canonicalize(jsonValue(body))}`
+    `LOCKOUT:POLICY-AUDIT:V1${String.fromCharCode(0)}${canonicalize(jsonValue(body))}`
   ));
   const event: PolicyAuditEvent = Object.freeze({ ...body, hash });
   await tx.put(`policy:audit:event:${sequence.toString().padStart(16, "0")}`, event);
@@ -137,6 +137,15 @@ export class DurablePolicyReleaseRepository implements PolicyReleaseRepository {
         `policy:audit:event:${sequence.toString().padStart(16, "0")}`
       );
       if (!event || event.tenantId !== tenantId) throw new Error("POLICY_AUDIT_CHAIN_INCOMPLETE");
+      const { hash, ...body } = event;
+      const expectedPreviousHash = events.at(-1)?.hash ?? null;
+      if (event.sequence !== sequence || event.previousHash !== expectedPreviousHash) {
+        throw new Error("POLICY_AUDIT_CHAIN_INVALID");
+      }
+      const expectedHash = await sha256(new TextEncoder().encode(
+        `LOCKOUT:POLICY-AUDIT:V1${String.fromCharCode(0)}${canonicalize(jsonValue(body))}`
+      ));
+      if (hash !== expectedHash) throw new Error("POLICY_AUDIT_HASH_MISMATCH");
       events.push(event);
     }
     return events;
