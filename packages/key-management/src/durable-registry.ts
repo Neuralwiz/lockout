@@ -1,6 +1,6 @@
 import { canonicalize, sha256, type JsonValue } from "@lockout/proof-core";
 import {
-  revokeTenantKey, rotateTenantKey,
+  registerTenantKey, revokeTenantKey, rotateTenantKey,
   type TenantKeyRecord
 } from "./index.js";
 import type { SignerKeyRegistry } from "./signer-service.js";
@@ -84,6 +84,7 @@ export class DurableTenantKeyRegistry implements SignerKeyRegistry {
     const record = await this.storage.get<TenantKeyRecord>(keyRecordKey(keyId));
     if (!record) return null;
     assertTenant(record, tenantId);
+    if (record.keyId !== keyId) throw new Error("KEY_REGISTRY_RECORD_INVALID");
     return record;
   }
 
@@ -91,15 +92,19 @@ export class DurableTenantKeyRegistry implements SignerKeyRegistry {
     this.assertScope(record.tenantId);
     if (!actorId.trim()) throw new TypeError("Key registry actor is required");
     if (record.status !== "active") throw new Error("INITIAL_KEY_MUST_BE_ACTIVE");
+    const validated = registerTenantKey({
+      tenantId: record.tenantId, keyId: record.keyId,
+      publicKeyHex: record.publicKeyHex, createdAt: record.createdAt
+    });
     return this.storage.transaction(async (tx) => {
-      if (await tx.get<TenantKeyRecord>(keyRecordKey(record.keyId))) return false;
+      if (await tx.get<TenantKeyRecord>(keyRecordKey(validated.keyId))) return false;
       if (await tx.get<string>("key:active")) return false;
-      await tx.put(keyRecordKey(record.keyId), record);
-      await tx.put("key:active", record.keyId);
+      await tx.put(keyRecordKey(validated.keyId), validated);
+      await tx.put("key:active", validated.keyId);
       await appendAudit(tx, {
-        tenantId: record.tenantId, action: "key.registered", keyId: record.keyId,
-        previousKeyId: null, actorId, occurredAt: record.createdAt,
-        publicKeyFingerprint: await fingerprint(record.publicKeyHex)
+        tenantId: validated.tenantId, action: "key.registered", keyId: validated.keyId,
+        previousKeyId: null, actorId, occurredAt: validated.createdAt,
+        publicKeyFingerprint: await fingerprint(validated.publicKeyHex)
       });
       return true;
     });
@@ -112,21 +117,28 @@ export class DurableTenantKeyRegistry implements SignerKeyRegistry {
     this.assertScope(input.tenantId);
     assertTenant(input.next, input.tenantId);
     if (!input.actorId.trim()) throw new TypeError("Key registry actor is required");
+    const validatedNext = registerTenantKey({
+      tenantId: input.next.tenantId, keyId: input.next.keyId,
+      publicKeyHex: input.next.publicKeyHex, createdAt: input.next.createdAt
+    });
     return this.storage.transaction(async (tx) => {
       const activeId = await tx.get<string>("key:active");
       if (activeId !== input.currentKeyId) return false;
       const current = await tx.get<TenantKeyRecord>(keyRecordKey(input.currentKeyId));
       if (!current || current.status !== "active") return false;
-      if (await tx.get<TenantKeyRecord>(keyRecordKey(input.next.keyId))) return false;
-      const rotated = rotateTenantKey(current, input.next, input.changedAt);
+      if (current.tenantId !== input.tenantId || current.keyId !== input.currentKeyId) {
+        throw new Error("KEY_REGISTRY_RECORD_INVALID");
+      }
+      if (await tx.get<TenantKeyRecord>(keyRecordKey(validatedNext.keyId))) return false;
+      const rotated = rotateTenantKey(current, validatedNext, input.changedAt);
       await tx.put(keyRecordKey(input.currentKeyId), rotated.previous);
-      await tx.put(keyRecordKey(input.next.keyId), rotated.active);
-      await tx.put("key:active", input.next.keyId);
+      await tx.put(keyRecordKey(validatedNext.keyId), rotated.active);
+      await tx.put("key:active", validatedNext.keyId);
       await appendAudit(tx, {
-        tenantId: input.tenantId, action: "key.rotated", keyId: input.next.keyId,
+        tenantId: input.tenantId, action: "key.rotated", keyId: validatedNext.keyId,
         previousKeyId: input.currentKeyId, actorId: input.actorId,
         occurredAt: input.changedAt,
-        publicKeyFingerprint: await fingerprint(input.next.publicKeyHex)
+        publicKeyFingerprint: await fingerprint(validatedNext.publicKeyHex)
       });
       return true;
     });
