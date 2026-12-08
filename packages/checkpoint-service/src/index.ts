@@ -1,17 +1,8 @@
 import { DurableObject } from "cloudflare:workers";
 import type { SignedEvidenceCheckpoint } from "@lockout/proof-core";
-import { canonicalize } from "@lockout/proof-core";
 
 interface ServiceBinding {
   fetch(input: Request | string, init?: RequestInit): Promise<Response>;
-}
-interface DurableStorage {
-  get<T>(key: string): Promise<T | undefined>;
-  put<T>(key: string, value: T): Promise<void>;
-  transaction<T>(callback: (transaction: DurableStorage) => Promise<T>): Promise<T>;
-}
-interface DurableState {
-  readonly storage: DurableStorage;
 }
 interface DurableId {}
 interface DurableStub {
@@ -37,10 +28,6 @@ interface CheckpointBody {
   readonly recordCount: number;
   readonly headHash: string;
   readonly issuedAt: string;
-}
-interface CheckpointCustodyResponse {
-  readonly keyId: string;
-  readonly signature: string;
 }
 export interface CheckpointServiceEnv {
   readonly CHECKPOINT_REGISTRIES: DurableNamespace;
@@ -112,29 +99,6 @@ async function registryName(tenantId: string, streamId: string): Promise<string>
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", input));
   return `lockout-checkpoint-v1-${Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 }
-function sameCheckpoint(a: CheckpointInput, b: CheckpointInput): boolean {
-  return a.tenantId === b.tenantId && a.streamId === b.streamId
-    && a.recordCount === b.recordCount && a.headHash === b.headHash;
-}
-function validateSignedCheckpoint(value: unknown, expectedKeyId: string): SignedEvidenceCheckpoint {
-  if (!isObject(value) || !isObject(value.checkpoint) || !isObject(value.signature)) {
-    throw new Error("INVALID_CHECKPOINT_CUSTODY_RESPONSE");
-  }
-  const cp = value.checkpoint;
-  const signature = value.signature;
-  if (cp.protocol !== "lockout-checkpoint/v1"
-    || typeof cp.checkpointId !== "string" || !cp.checkpointId
-    || typeof cp.tenantId !== "string" || typeof cp.streamId !== "string"
-    || !Number.isSafeInteger(cp.recordCount) || (cp.recordCount as number) < 1
-    || typeof cp.headHash !== "string" || !HASH_PATTERN.test(cp.headHash)
-    || typeof cp.issuedAt !== "string" || !Number.isFinite(Date.parse(cp.issuedAt))
-    || signature.algorithm !== "Ed25519" || signature.keyId !== expectedKeyId
-    || typeof signature.value !== "string" || !SIGNATURE_PATTERN.test(signature.value)) {
-    throw new Error("INVALID_CHECKPOINT_CUSTODY_RESPONSE");
-  }
-  return value as unknown as SignedEvidenceCheckpoint;
-}
-
 export class LockoutCheckpointRegistryDurableObject extends DurableObject<CheckpointServiceEnv> {
   constructor(ctx: DurableObjectState, env: CheckpointServiceEnv) {
     super(ctx, env);
