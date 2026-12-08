@@ -102,6 +102,28 @@ describe("tenant signer service boundary", () => {
     expect(calls).toEqual([{ tenantId: "tenant-a", keyId: "tenant-a-key-1", hash }]);
   });
 
+  it("rejects a well-formed but cryptographically invalid custody signature", async () => {
+    const keyPair = await generateEphemeralEd25519KeyPair();
+    const tenantKey = registerTenantKey({
+      tenantId: "tenant-a", keyId: "tenant-a-key-1",
+      publicKeyHex: await exportRawPublicKey(keyPair.publicKey),
+      createdAt: "2026-12-08T10:00:00.000Z"
+    });
+    const service = createSignerService({
+      authorizeServiceRequest: async () => true,
+      registry: {
+        getActiveKey: async () => tenantKey,
+        getKey: async () => tenantKey
+      },
+      custody: { sign: async () => "cd".repeat(64) }
+    });
+    const response = await service.fetch(request("/v1/sign", {
+      tenantId: "tenant-a", keyId: "tenant-a-key-1", hash
+    }));
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toEqual({ error: "SIGNER_UNAVAILABLE" });
+  });
+
   it("rejects malformed hashes and never calls private-key custody", async () => {
     let custodyCalls = 0;
     const service = createSignerService({
