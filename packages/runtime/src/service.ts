@@ -42,8 +42,9 @@ export class LockoutRuntime {
       context: toJson(request.context),
       enforcementClaim: "decision_only"
     };
-    return this.append(principal.tenantId, request.streamId, request.idempotencyKey, release.document.policyId,
-      release.document.version, payload).then(({ evidence }) => ({ decision, policyHash, evidence }));
+    return this.append(principal.tenantId, principal.subjectId, request.streamId, request.idempotencyKey,
+      release.document.policyId, release.document.version, payload)
+      .then(({ evidence }) => ({ decision, policyHash, evidence }));
   }
 
   async acknowledgeEnforcement(
@@ -68,30 +69,37 @@ export class LockoutRuntime {
       ...(request.integrationRef ? { integrationRef: request.integrationRef } : {})
     };
     const result = await this.append(
-      principal.tenantId, request.streamId, request.idempotencyKey,
+      principal.tenantId, principal.subjectId, request.streamId, request.idempotencyKey,
       decisionRecord.policyId, decisionRecord.policyVersion, payload
     );
     return { evidence: result.evidence };
   }
 
   private async append(
-    tenantId: string, streamId: string, idempotencyKey: string,
+    tenantId: string, subjectId: string, streamId: string, idempotencyKey: string,
     policyId: string, policyVersion: string, payload: RuntimeEvidencePayload
   ): Promise<{ evidence: import("@lockout/proof-core").EvidenceRecord }> {
+    const actorFingerprint = await sha256(new TextEncoder().encode(
+      `LOCKOUT:IDEMPOTENCY-SUBJECT:V1\\0${tenantId}\\0${subjectId}`
+    ));
     const requestHash = await sha256(new TextEncoder().encode(canonicalize(toJson({
-      tenantId, streamId, policyId, policyVersion, payload
+      tenantId, actorFingerprint, streamId, policyId, policyVersion, payload
     }))));
-    const signer = await this.keys.getActiveSigner(tenantId);
-    requireText(signer.keyId, "signing key id");
     const eventType = payload.kind;
     const input: Omit<EvidenceInput, "recordedAt"> = {
       tenantId, streamId, eventType, policyId, policyVersion, payload
     };
     const result = await this.store.appendAtomically({
       tenantId, streamId, idempotencyKey, requestHash,
-      create: async ({ sequence, previousHash }) => createEvidenceRecordWithSigner({
-        ...input, recordedAt: this.now().toISOString()
-      }, { sequence, previousHash, signer })
+      create: async ({ sequence, previousHash }) => {
+        // Resolve a signer only for a genuinely new append. Idempotent retries
+        // must still return their original receipt during a signer outage.
+        const signer = await this.keys.getActiveSigner(tenantId);
+        requireText(signer.keyId, "signing key id");
+        return createEvidenceRecordWithSigner({
+          ...input, recordedAt: this.now().toISOString()
+        }, { sequence, previousHash, signer });
+      }
     });
     return { evidence: result.record };
   }
