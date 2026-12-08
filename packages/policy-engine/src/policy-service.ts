@@ -21,7 +21,8 @@ export interface PolicyReleaseRepository {
     tenantId: string,
     releaseId: string,
     expectedStatus: PolicyReleaseStatus,
-    next: PolicyRelease
+    next: PolicyRelease,
+    actorId: string
   ): Promise<boolean>;
 }
 
@@ -145,7 +146,7 @@ export function createPolicyService(dependencies: PolicyServiceDependencies): {
           try { next = retirePolicyRelease(current, now().toISOString()); }
           catch { throw new Error("RELEASE_CONFLICT"); }
         }
-        if (!await dependencies.repository.transition(principal.tenantId, releaseId, expected, next)) {
+        if (!await dependencies.repository.transition(principal.tenantId, releaseId, expected, next, principal.actorId)) {
           throw new Error("RELEASE_CONFLICT");
         }
         return json(next);
