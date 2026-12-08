@@ -13,7 +13,9 @@ interface IdempotencyEntry { readonly requestHash: string; readonly record: Evid
 
 /**
  * Cloudflare Durable Object storage adapter.
- * Instantiate one adapter per DO identity bound to exactly one tenant + stream.
+ * Expensive/remote record creation (including signing) runs OUTSIDE storage
+ * transactions. The final transaction performs a compare-and-append; if another
+ * request advanced the head, the record is recreated against the new head.
  */
 export class DurableObjectEvidenceStore implements EvidenceAppendStore {
   constructor(
@@ -40,29 +42,51 @@ export class DurableObjectEvidenceStore implements EvidenceAppendStore {
   }): Promise<AtomicAppendResult> {
     this.assertScope(input.tenantId, input.streamId);
     if (!input.idempotencyKey.trim() || input.idempotencyKey.length > 256) throw new TypeError("Invalid idempotency key");
-    return this.storage.transaction(async (transaction) => {
-      const idemKey = `idempotency:${input.idempotencyKey}`;
-      const existing = await transaction.get<IdempotencyEntry>(idemKey);
+
+    const idemKey = `idempotency:${input.idempotencyKey}`;
+    for (let attempt = 0; attempt < 32; attempt += 1) {
+      const existing = await this.storage.get<IdempotencyEntry>(idemKey);
       if (existing) {
         if (existing.requestHash !== input.requestHash) throw new Error("IDEMPOTENCY_CONFLICT");
         return { record: existing.record, duplicate: true };
       }
-      const head = await transaction.get<StreamHead>("head");
+
+      const observedHead = await this.storage.get<StreamHead>("head");
       const context: AppendContext = {
-        sequence: (head?.sequence ?? 0) + 1,
-        previousHash: head?.hash ?? null
+        sequence: (observedHead?.sequence ?? 0) + 1,
+        previousHash: observedHead?.hash ?? null
       };
+      // This callback may call a remote signer. Never run it inside a storage transaction.
       const record = await input.create(context);
       if (record.tenantId !== this.boundTenantId || record.streamId !== this.boundStreamId
         || record.sequence !== context.sequence || record.previousHash !== context.previousHash) {
         throw new Error("APPEND_FACTORY_INVARIANT_VIOLATION");
       }
-      await transaction.put(this.recordKey(record.sequence), record);
-      await transaction.put(idemKey, { requestHash: input.requestHash, record } satisfies IdempotencyEntry);
-      await transaction.put("head", { sequence: record.sequence, hash: record.hash } satisfies StreamHead);
-      await transaction.put(`hash:${record.hash}`, record.sequence);
-      return { record, duplicate: false };
-    });
+
+      const result = await this.storage.transaction(async (transaction) => {
+        const racedIdempotency = await transaction.get<IdempotencyEntry>(idemKey);
+        if (racedIdempotency) {
+          if (racedIdempotency.requestHash !== input.requestHash) throw new Error("IDEMPOTENCY_CONFLICT");
+          return { state: "duplicate" as const, record: racedIdempotency.record };
+        }
+        const currentHead = await transaction.get<StreamHead>("head");
+        if ((currentHead?.sequence ?? 0) !== (observedHead?.sequence ?? 0)
+          || (currentHead?.hash ?? null) !== (observedHead?.hash ?? null)) {
+          return { state: "retry" as const };
+        }
+
+        await transaction.put(this.recordKey(record.sequence), record);
+        await transaction.put(idemKey, { requestHash: input.requestHash, record } satisfies IdempotencyEntry);
+        await transaction.put("head", { sequence: record.sequence, hash: record.hash } satisfies StreamHead);
+        await transaction.put(`hash:${record.hash}`, record.sequence);
+        return { state: "created" as const, record };
+      });
+
+      if (result.state === "duplicate") return { record: result.record, duplicate: true };
+      if (result.state === "created") return { record: result.record, duplicate: false };
+      // The stream head changed while signing. Discard this candidate and retry.
+    }
+    throw new Error("APPEND_CONTENTION_LIMIT");
   }
 
   async findByHash(tenantId: string, streamId: string, hash: string): Promise<EvidenceRecord | null> {
