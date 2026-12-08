@@ -43,7 +43,7 @@ describe("Cloudflare Workers integration", () => {
     expect(first.decision?.effect).toBe("allow");
     expect(first.evidence).toMatchObject({
       tenantId: "integration-tenant",
-      streamId: "policy-events",
+      streamId: "lifecycle-events",
       sequence: 1,
       signature: { algorithm: "Ed25519", keyId: "integration-tenant-ed25519-v1" }
     });
