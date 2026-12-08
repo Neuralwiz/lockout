@@ -5,6 +5,7 @@ const encoder = new TextEncoder();
 // The trailing NUL separates this protocol domain from every other hash/signature use.
 const HASH_DOMAIN = encoder.encode("LOCKOUT:EVIDENCE:V1\0");
 const SIGN_DOMAIN = encoder.encode("LOCKOUT:SIGNATURE:V1\0");
+const CHECKPOINT_SIGN_DOMAIN = encoder.encode("LOCKOUT:CHECKPOINT:V1\0");
 
 function concatBytes(...parts: Uint8Array[]): Uint8Array {
   const output = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
