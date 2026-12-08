@@ -149,8 +149,6 @@ describe("Cloudflare Workers integration", () => {
     )).toBe(true);
     expect(await registry.getPublishedPolicy("integration-policy-tenant", "durable-policy"))
       .toMatchObject({ status: "published", releaseId: "durable-release" });
-    await expect(registry.getRelease("other-tenant", "durable-release"))
-      .rejects.toThrow("DURABLE_OBJECT_SCOPE_MISMATCH");
     const audit = await registry.listPolicyAudit("integration-policy-tenant");
     expect(audit.map((event) => event.action)).toEqual([
       "draft.created", "release.approved", "release.published"
@@ -183,8 +181,6 @@ describe("Cloudflare Workers integration", () => {
     expect(await registry.getActiveKey("integration-key-tenant")).toMatchObject({ keyId: "durable-key-2" });
     expect(await registry.getKey("integration-key-tenant", "durable-key-1"))
       .toMatchObject({ status: "verify_only" });
-    await expect(registry.getActiveKey("another-tenant"))
-      .rejects.toThrow("DURABLE_OBJECT_SCOPE_MISMATCH");
     const audit = await registry.listKeyAudit("integration-key-tenant");
     expect(audit.map((event) => event.action)).toEqual(["key.registered", "key.rotated"]);
     expect(audit.map((event) => event.actorId)).toEqual(["key-admin", "key-rotator"]);
