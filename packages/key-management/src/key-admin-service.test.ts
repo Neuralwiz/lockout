@@ -7,6 +7,7 @@ function fixture() {
   let active: string | null = null;
   let created = 0;
   const revoked: string[] = [];
+  let custodyRevokeFailure = false;
   const repository = {
     getActive: async () => active ? keys.get(active) ?? null : null,
     get: async (_tenant: string, keyId: string) => keys.get(keyId) ?? null,
@@ -33,7 +34,10 @@ function fixture() {
       created += 1;
       return { tenantId, keyId: `custody-key-${created}`, algorithm: "Ed25519", publicKeyHex: "11".repeat(32) };
     },
-    revokeKey: async (_tenant: string, keyId: string) => { revoked.push(keyId); }
+    revokeKey: async (_tenant: string, keyId: string) => {
+      if (custodyRevokeFailure) throw new Error("custody unavailable");
+      revoked.push(keyId);
+    }
   };
   const service = createKeyAdminService({
     authenticateAdmin: async (request) => request.headers.get("authorization") === "Bearer key-admin"
@@ -44,7 +48,7 @@ function fixture() {
     method: "POST", headers: { authorization, "content-type": "application/json" },
     body: JSON.stringify(body)
   }));
-  return { call, keys, revoked, repository };
+  return { call, keys, revoked, repository, setCustodyRevokeFailure: (value: boolean) => { custodyRevokeFailure = value; } };
 }
 
 describe("authenticated key custody lifecycle orchestration", () => {
@@ -71,9 +75,13 @@ describe("authenticated key custody lifecycle orchestration", () => {
   it("revokes registry trust before custody and supports safe retry after custody outage", async () => {
     const f = fixture();
     await f.call("/v1/keys");
-    const response = await f.call("/v1/keys/custody-key-1/revoke", { reason: "suspected compromise" });
-    expect(response.status).toBe(200);
+    f.setCustodyRevokeFailure(true);
+    const firstAttempt = await f.call("/v1/keys/custody-key-1/revoke", { reason: "suspected compromise" });
+    expect(firstAttempt.status).toBe(503);
     expect(f.keys.get("custody-key-1")?.status).toBe("revoked");
+    f.setCustodyRevokeFailure(false);
+    const retry = await f.call("/v1/keys/custody-key-1/revoke", { reason: "suspected compromise" });
+    expect(retry.status).toBe(200);
     expect(f.revoked).toEqual(["custody-key-1"]);
   });
 
