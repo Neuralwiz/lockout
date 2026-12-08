@@ -61,6 +61,15 @@ describe("Cloudflare Worker boundary", () => {
     expect(capture.objectName).toBeUndefined();
   });
 
+  it("does not grant policy administration to an ordinary authenticated user", async () => {
+    const response = await worker.fetch(new Request("https://lockout.test/v1/policies/drafts", {
+      method: "POST",
+      headers: { authorization: "Bearer user-session", "content-type": "application/json" },
+      body: JSON.stringify({ releaseId: "forbidden-release", document: {} })
+    }), makeEnv({}));
+    expect(response.status).toBe(401);
+  });
+
   it("rejects oversized request bodies", async () => {
     const response = await worker.fetch(new Request("https://lockout.test/v1/decisions", {
       method: "POST",
