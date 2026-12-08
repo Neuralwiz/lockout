@@ -437,10 +437,10 @@ export default {
     }
     const policyAdminRoute = request.method === "POST" && (
       url.pathname === "/v1/policies/drafts"
-      || /^\\/v1\\/policies\\/releases\\/[^/]+\\/(approve|publish|retire)$/.test(url.pathname)
+      || /^\/v1\/policies\/releases\/[^/]+\/(approve|publish|retire)$/.test(url.pathname)
     );
     if (policyAdminRoute) {
-      const policyPath = url.pathname.replace(/^\\/v1\\/policies/, "/v1");
+      const policyPath = url.pathname.replace(/^\/v1\/policies/, "/v1");
       return createAdminPolicyService(env).fetch(new Request(new URL(policyPath, request.url), request));
     }
     if (request.method !== "POST"
