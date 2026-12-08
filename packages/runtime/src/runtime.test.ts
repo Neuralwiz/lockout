@@ -66,6 +66,27 @@ describe("tenant runtime", () => {
     await expect(runtime.decide(principal("tenant-unknown"), request("req-2"))).rejects.toThrow("PUBLISHED_POLICY_NOT_FOUND");
   });
 
+  it("rejects a published policy whose content no longer matches its approved fingerprint", async () => {
+    const { runtime, releases, store } = await setup();
+    const original = releases.get("tenant-a")!;
+    releases.set("tenant-a", {
+      ...original,
+      document: { ...original.document, defaultEffect: "allow" }
+    });
+    await expect(runtime.decide(principal("tenant-a"), request("tampered-policy")))
+      .rejects.toThrow("INVALID_PUBLISHED_POLICY_RELEASE");
+    expect(await store.listForTest("tenant-a", "policy-events")).toHaveLength(0);
+  });
+
+  it("rejects a published policy without an independent approval record", async () => {
+    const { runtime, releases, store } = await setup();
+    const original = releases.get("tenant-a")!;
+    releases.set("tenant-a", { ...original, approval: null });
+    await expect(runtime.decide(principal("tenant-a"), request("unapproved-policy")))
+      .rejects.toThrow("INVALID_PUBLISHED_POLICY_RELEASE");
+    expect(await store.listForTest("tenant-a", "policy-events")).toHaveLength(0);
+  });
+
   it("allocates a gap-free ordered sequence under concurrent appends", async () => {
     const { runtime, store } = await setup();
     await Promise.all(Array.from({ length: 24 }, (_, i) =>
