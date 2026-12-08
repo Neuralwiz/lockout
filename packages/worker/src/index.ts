@@ -135,7 +135,7 @@ async function authenticate(request: Request, env: LockoutWorkerEnv): Promise<Au
 class AuthError extends Error {}
 
 async function tenantRegistryName(tenantId: string): Promise<string> {
-  const bytes = new TextEncoder().encode(`LOCKOUT:TENANT-REGISTRY:V1\\0${tenantId}`);
+  const bytes = new TextEncoder().encode(`LOCKOUT:TENANT-REGISTRY:V1\0${tenantId}`);
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   return `lockout-registry-v1-${Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 }
