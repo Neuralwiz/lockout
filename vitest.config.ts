@@ -65,6 +65,15 @@ export default defineConfig({
         serviceBindings: {
           AUTH_SERVICE: async (request: Request) => {
             const authorization = request.headers.get("authorization");
+            const adminMatch = authorization?.match(/^Bearer (.+)-policy-(author|reviewer|publisher)$/);
+            if (new URL(request.url).pathname === "/v1/admin-principal") {
+              if (!adminMatch) return new Response(null, { status: 401 });
+              return Response.json({
+                tenantId: adminMatch[1],
+                actorId: `integration-${adminMatch[2]}`,
+                roles: ["policy:admin"]
+              });
+            }
             if (authorization !== "Bearer integration-user-token"
               && authorization !== "Bearer integration-tenant-b-token"
               && authorization !== "Bearer integration-mismatch-signer-token") {
