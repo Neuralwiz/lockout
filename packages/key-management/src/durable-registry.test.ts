@@ -86,6 +86,10 @@ describe("durable tenant key registry", () => {
     })).toBe(true);
     expect(await registry.getActiveKey("tenant-a")).toBeNull();
     expect(await registry.getKey("tenant-a", "key-1")).toMatchObject({ status: "revoked" });
+    const audit = await registry.listAudit("tenant-a");
+    expect(audit[1]).toMatchObject({ action: "key.revoked", actorId: "security-admin" });
+    expect(audit[1]?.reasonFingerprint).toMatch(/^[0-9a-f]{64}$/);
+    expect(JSON.stringify(audit)).not.toContain("Suspected compromise");
   });
 
   it("rejects cross-tenant access and detects audit tampering", async () => {
