@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import type { PolicyContext, PolicyRelease } from "@lockout/policy-engine";
+import type { PolicyContext, PolicyRelease, PolicyReleaseStatus } from "@lockout/policy-engine";
 import type { EvidenceHashSigner } from "@lockout/proof-core";
 import { LockoutRuntime } from "@lockout/runtime";
 import type { AuthenticatedPrincipal, DecisionRequest, EnforcementAcknowledgement } from "@lockout/runtime";
@@ -8,7 +8,6 @@ import {
   DurablePolicyReleaseRepository,
   type PolicyDurableStorage
 } from "@lockout/policy-engine";
-import type { PolicyRelease, PolicyReleaseStatus } from "@lockout/policy-engine";
 import {
   DurableTenantKeyRegistry,
   type KeyDurableStorage,
@@ -168,12 +167,6 @@ abstract class TenantScopedDurableObject extends DurableObject<LockoutWorkerEnv>
 }
 
 export class LockoutPolicyRegistryDurableObject extends TenantScopedDurableObject {
-  private repository(): DurablePolicyReleaseRepository {
-    return new DurablePolicyReleaseRepository(
-      this.ctx.storage as DurableObjectStorageLike & PolicyDurableStorage,
-      ""
-    );
-  }
   async createDraft(release: PolicyRelease): Promise<boolean> {
     await this.bindTenant(release.tenantId);
     return new DurablePolicyReleaseRepository(
