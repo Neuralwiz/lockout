@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import type { PolicyContext, PolicyRelease, PolicyReleaseStatus } from "@lockout/policy-engine";
 import { createPolicyService } from "@lockout/policy-engine";
 import type { PolicyReleaseRepository, PolicyAdminPrincipal } from "@lockout/policy-engine";
-import { createSignerService } from "@lockout/key-management";
+import { createSignerService, createKeyAdminService } from "@lockout/key-management";
 import type { EvidenceHashSigner } from "@lockout/proof-core";
 import { LockoutRuntime } from "@lockout/runtime";
 import type { AuthenticatedPrincipal, DecisionRequest, EnforcementAcknowledgement } from "@lockout/runtime";
@@ -152,6 +152,77 @@ function policyRepository(env: LockoutWorkerEnv): PolicyReleaseRepository {
     transition: async (tenantId, releaseId, expectedStatus, next, actorId) =>
       (await stubFor(tenantId)).transitionRelease(tenantId, releaseId, expectedStatus, next, actorId)
   };
+}
+
+function createAdminKeyService(env: LockoutWorkerEnv): { fetch(request: Request): Promise<Response> } {
+  const registryFor = async (tenantId: string): Promise<DurableObjectStubLike> => {
+    const name = await tenantRegistryName(tenantId);
+    return env.KEY_REGISTRIES.get(env.KEY_REGISTRIES.idFromName(name));
+  };
+  return createKeyAdminService({
+    authenticateAdmin: async (request) => {
+      const authorization = request.headers.get("authorization");
+      if (!authorization) return null;
+      let response: Response;
+      try {
+        response = await env.AUTH_SERVICE.fetch(new Request("https://auth.internal/v1/admin-principal", {
+          headers: { authorization }
+        }));
+      } catch {
+        throw new Error("AUTH_SERVICE_UNAVAILABLE");
+      }
+      if (!response.ok) {
+        if (response.status === 401 || response.status === 403) return null;
+        throw new Error("AUTH_SERVICE_UNAVAILABLE");
+      }
+      let principal: unknown;
+      try { principal = await response.json(); } catch { throw new Error("AUTH_SERVICE_UNAVAILABLE"); }
+      if (!isObject(principal) || !Array.isArray(principal.roles)
+        || !principal.roles.includes("key:admin")) return null;
+      try {
+        return {
+          tenantId: text(principal.tenantId, "admin_tenant"),
+          actorId: text(principal.actorId, "admin_actor")
+        };
+      } catch {
+        return null;
+      }
+    },
+    repository: {
+      getActive: async (tenantId) => (await registryFor(tenantId)).getActiveKey(tenantId) as Promise<TenantKeyRecord | null>,
+      get: async (tenantId, keyId) => (await registryFor(tenantId)).getKey(tenantId, keyId) as Promise<TenantKeyRecord | null>,
+      register: async (record, actorId) => (await registryFor(record.tenantId)).registerKey(record, actorId),
+      rotate: async (input) => (await registryFor(input.tenantId)).rotateKey(input),
+      revoke: async (input) => (await registryFor(input.tenantId)).revokeKey(input)
+    },
+    custody: {
+      createKey: async (tenantId) => {
+        const response = await env.KEY_CUSTODY.fetch(new Request("https://custody.internal/v1/keys/create", {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bearer ${env.KEY_CUSTODY_TOKEN}` },
+          body: JSON.stringify({ tenantId })
+        }));
+        if (!response.ok) throw new Error("KEY_CUSTODY_UNAVAILABLE");
+        const result: unknown = await response.json();
+        if (!isObject(result) || typeof result.tenantId !== "string" || typeof result.keyId !== "string"
+          || typeof result.algorithm !== "string" || typeof result.publicKeyHex !== "string") {
+          throw new Error("INVALID_CUSTODY_KEY_RESPONSE");
+        }
+        return {
+          tenantId: result.tenantId, keyId: result.keyId,
+          algorithm: result.algorithm, publicKeyHex: result.publicKeyHex
+        };
+      },
+      revokeKey: async (tenantId, keyId) => {
+        const response = await env.KEY_CUSTODY.fetch(new Request("https://custody.internal/v1/keys/revoke", {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bearer ${env.KEY_CUSTODY_TOKEN}` },
+          body: JSON.stringify({ tenantId, keyId })
+        }));
+        if (!response.ok) throw new Error("KEY_CUSTODY_UNAVAILABLE");
+      }
+    }
+  });
 }
 
 function createAdminPolicyService(env: LockoutWorkerEnv): { fetch(request: Request): Promise<Response> } {
@@ -435,6 +506,11 @@ export default {
     if (request.method === "GET" && url.pathname === "/health") {
       return json({ status: "ok", service: "lockout-edge", protocol: "lockout-evidence/v1" });
     }
+    const keyAdminRoute = request.method === "POST" && (
+      url.pathname === "/v1/keys"
+      || /^\/v1\/keys\/[^/]+\/(rotate|revoke)$/.test(url.pathname)
+    );
+    if (keyAdminRoute) return createAdminKeyService(env).fetch(request);
     const policyAdminRoute = request.method === "POST" && (
       url.pathname === "/v1/policies/drafts"
       || /^\/v1\/policies\/releases\/[^/]+\/(approve|publish|retire)$/.test(url.pathname)
