@@ -2,7 +2,7 @@ import type { PolicyContext, PolicyRelease } from "@lockout/policy-engine";
 import type { EvidenceHashSigner } from "@lockout/proof-core";
 import { LockoutRuntime } from "@lockout/runtime";
 import type { AuthenticatedPrincipal, DecisionRequest, EnforcementAcknowledgement } from "@lockout/runtime";
-import { DurableObjectEvidenceStore, type DurableObjectStorageLike } from "@lockout/runtime/src/durable-object-store.js";
+import { DurableObjectEvidenceStore, type DurableObjectStorageLike } from "@lockout/runtime";
 
 interface ServiceBinding {
   fetch(input: Request | string, init?: RequestInit): Promise<Response>;
