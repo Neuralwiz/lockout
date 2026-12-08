@@ -289,6 +289,29 @@ describe("Cloudflare Workers integration", () => {
     expect(repeated.status).toBe(200);
     await expect(repeated.json()).resolves.toEqual(first);
 
+    const secondDecision = await worker.fetch(decisionRequest(
+      "Bearer integration-user-token", "anchor-decision-idem-2", "anchored-events"
+    ));
+    expect(secondDecision.status).toBe(200);
+    const staleExport = await worker.fetch(new Request("https://lockout.test/v1/evidence/exports", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer integration-tenant-evidence-export",
+        "content-type": "application/json"
+      },
+      body: JSON.stringify({ streamId: "anchored-events" })
+    }));
+    const staleBundle = await staleExport.json() as {
+      checkpoint: { recordCount: number };
+      anchoredCheckpoint: typeof first.checkpoint;
+    };
+    expect(staleBundle.checkpoint.recordCount).toBe(2);
+    expect(staleBundle.anchoredCheckpoint.checkpoint.recordCount).toBe(1);
+
+    const refreshed = await publish();
+    expect(refreshed.status).toBe(200);
+    const refreshedEnvelope = await refreshed.json() as typeof first;
+    expect(refreshedEnvelope.checkpoint.checkpoint.recordCount).toBe(2);
     const exported = await worker.fetch(new Request("https://lockout.test/v1/evidence/exports", {
       method: "POST",
       headers: {
