@@ -70,8 +70,35 @@ export class LockoutRuntime {
         if (!release || release.tenantId !== principal.tenantId || release.status !== "published") {
           throw new Error("PUBLISHED_POLICY_NOT_FOUND");
         }
-        const decision = evaluatePolicy(release.document, request.context);
+
+        // Treat the policy service as an upstream trust boundary, not as an
+        // authority whose response is safe merely because it says "published".
+        // Recompute the immutable content fingerprint and verify the approval
+        // linkage before any decision can be signed or appended.
+        const approval = release.approval;
+        if (
+          release.document.policyId !== request.policyId
+          || !release.releaseId
+          || !release.createdBy
+          || !approval
+          || !approval.approverId
+          || approval.approverId === release.createdBy
+          || !release.publishedAt
+          || release.retiredAt !== null
+        ) {
+          throw new Error("INVALID_PUBLISHED_POLICY_RELEASE");
+        }
         const policyHash = await fingerprintPolicy(release.document);
+        if (
+          !/^[0-9a-f]{64}$/i.test(release.contentHash)
+          || release.contentHash !== policyHash
+          || approval.contentHash !== policyHash
+          || !Number.isFinite(Date.parse(approval.approvedAt))
+          || !Number.isFinite(Date.parse(release.publishedAt))
+        ) {
+          throw new Error("INVALID_PUBLISHED_POLICY_RELEASE");
+        }
+        const decision = evaluatePolicy(release.document, request.context);
         const payload: RuntimeEvidencePayload = {
           kind: "policy.decision",
           policyHash,
