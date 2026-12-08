@@ -74,6 +74,9 @@ export default defineConfig({
               if (keyAdminMatch) return Response.json({
                 tenantId: keyAdminMatch[1], actorId: "integration-key-admin", roles: ["key:admin"]
               });
+              if (evidenceExportMatch) return Response.json({
+                tenantId: evidenceExportMatch[1], actorId: "integration-evidence-exporter", roles: ["evidence:export"]
+              });
               if (!adminMatch) return new Response(null, { status: 401 });
               return Response.json({
                 tenantId: adminMatch[1],
