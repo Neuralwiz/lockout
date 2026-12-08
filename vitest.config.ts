@@ -26,10 +26,12 @@ export default defineConfig({
         },
         serviceBindings: {
           AUTH_SERVICE: async (request: Request) => {
-            if (request.headers.get("authorization") !== "Bearer integration-user-token") {
+            const authorization = request.headers.get("authorization");
+            if (authorization !== "Bearer integration-user-token"
+              && authorization !== "Bearer integration-tenant-b-token") {
               return new Response(null, { status: 401 });
             }
-            const tenantId = request.headers.get("authorization") === "Bearer integration-tenant-b-token"
+            const tenantId = authorization === "Bearer integration-tenant-b-token"
               ? "integration-tenant-b" : "integration-tenant";
             return Response.json({ tenantId, subjectId: "integration-subject" });
           },
