@@ -35,3 +35,9 @@ The policy and signer paths are integrated in local workerd tests. Production st
 - A production key provider backed by managed key custody, rotation, and revocation.
 - R2 export/archive design with independent retention/checkpoints.
 - Live concurrency, restore, and key-rotation tests on Cloudflare.
+
+## Independent checkpoint service
+
+The edge Worker expects a separate `CHECKPOINT_SERVICE` service binding and `CHECKPOINT_SERVICE_TOKEN`. It publishes the current evidence stream head through the authenticated `POST /v1/evidence/checkpoints/publish` route and includes the latest signed checkpoint in evidence exports. The independent service must implement monotonic append-only publication and retrieval, sign the `lockout-checkpoint/v1` canonical envelope with a separately held Ed25519 key, and reject rollback or conflicting checkpoints. The verifier checks this signature only when its checkpoint public key was provisioned independently of the export.
+
+No service name or production binding is preconfigured here because the independent checkpoint Worker has not yet been deployed. Do not point this binding back at the same Lockout Worker or treat the local Workerd fixture as an independent production trust anchor.
