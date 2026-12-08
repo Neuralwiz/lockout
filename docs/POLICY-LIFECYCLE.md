@@ -16,4 +16,6 @@ The current library records approval metadata but does not yet authenticate appr
 
 ## Important implementation boundary
 
-These functions are pure lifecycle primitives. They do not persist state, enforce tenant authorization, guarantee unique release ids, or atomically select the active release. Those responsibilities belong to the authenticated service and transactional tenant store planned for the edge pilot.
+The repository now includes a policy-service HTTP core around these lifecycle primitives. It derives tenant and actor identity from an injected authenticated admin principal, ignores caller-supplied tenant/author fields, enforces the author/reviewer split, and exposes a runtime lookup only after a separate service-authorization callback. State transitions use a repository compare-and-swap contract so concurrent approvals/publications fail closed.
+
+The service core is not itself a deployed policy service. Production still requires a durable tenant-scoped repository implementing atomic compare-and-swap, real admin authentication and role authorization, service-to-service authentication, audit-event writing for every transition, and a Cloudflare deployment. The in-memory repository used by tests is only a fixture.
