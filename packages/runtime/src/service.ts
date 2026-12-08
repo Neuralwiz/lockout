@@ -2,17 +2,30 @@ import { canonicalize, createEvidenceRecordWithSigner, sha256 } from "@lockout/p
 import { evaluatePolicy, fingerprintPolicy } from "@lockout/policy-engine";
 import type { JsonValue } from "@lockout/proof-core";
 import type { EvidenceInput } from "@lockout/proof-core";
-import type { AuthenticatedPrincipal, DecisionRequest, DecisionResult, EnforcementAcknowledgement, EvidenceAppendStore, PublishedPolicyProvider, RuntimeEvidencePayload, TenantSigningKeyProvider } from "./types.js";
+import type { PolicyDecision } from "@lockout/policy-engine";
+import type {
+  AuthenticatedPrincipal,
+  DecisionRequest,
+  DecisionResult,
+  EnforcementAcknowledgement,
+  EvidenceAppendStore,
+  PublishedPolicyProvider,
+  RuntimeEvidencePayload,
+  TenantSigningKeyProvider
+} from "./types.js";
 
 function requireText(value: string, label: string): void {
   if (typeof value !== "string" || value.trim().length === 0 || value.length > 256) {
-    throw new TypeError(`${label} must be a non-empty string of at most 256 characters`);
+    throw new TypeError(\`\${label} must be a non-empty string of at most 256 characters\`);
   }
 }
 function toJson(value: unknown): JsonValue {
   const serialized = JSON.stringify(value);
   if (serialized === undefined) throw new TypeError("Evidence payload must be JSON serializable");
   return JSON.parse(serialized) as JsonValue;
+}
+function isObject(value: unknown): value is Record<string, JsonValue> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 export class LockoutRuntime {
@@ -29,22 +42,67 @@ export class LockoutRuntime {
     requireText(request.streamId, "streamId");
     requireText(request.idempotencyKey, "idempotencyKey");
     requireText(request.policyId, "policyId");
-    const release = await this.policies.getPublishedPolicy(principal.tenantId, request.policyId);
-    if (!release || release.tenantId !== principal.tenantId || release.status !== "published") {
-      throw new Error("PUBLISHED_POLICY_NOT_FOUND");
+
+    // Idempotency is based on the authenticated caller's intent, not the current
+    // policy version. A retry must return its original receipt even after policy
+    // publication changes or the policy/signer service becomes unavailable.
+    const actorFingerprint = await sha256(new TextEncoder().encode(
+      \`LOCKOUT:IDEMPOTENCY-SUBJECT:V1\0\${principal.tenantId}\0\${principal.subjectId}\`
+    ));
+    const requestHash = await sha256(new TextEncoder().encode(canonicalize(toJson({
+      kind: "policy.decision.request",
+      tenantId: principal.tenantId,
+      actorFingerprint,
+      streamId: request.streamId,
+      policyId: request.policyId,
+      context: request.context
+    }))));
+
+    const result = await this.store.appendAtomically({
+      tenantId: principal.tenantId,
+      streamId: request.streamId,
+      idempotencyKey: request.idempotencyKey,
+      requestHash,
+      create: async ({ sequence, previousHash }) => {
+        // This only runs for a genuinely new append. Existing idempotency keys
+        // are resolved before touching external policy or signing services.
+        const release = await this.policies.getPublishedPolicy(principal.tenantId, request.policyId);
+        if (!release || release.tenantId !== principal.tenantId || release.status !== "published") {
+          throw new Error("PUBLISHED_POLICY_NOT_FOUND");
+        }
+        const decision = evaluatePolicy(release.document, request.context);
+        const policyHash = await fingerprintPolicy(release.document);
+        const payload: RuntimeEvidencePayload = {
+          kind: "policy.decision",
+          policyHash,
+          decision: toJson(decision),
+          context: toJson(request.context),
+          enforcementClaim: "decision_only"
+        };
+        const signer = await this.keys.getActiveSigner(principal.tenantId);
+        requireText(signer.keyId, "signing key id");
+        const input: EvidenceInput = {
+          tenantId: principal.tenantId,
+          streamId: request.streamId,
+          eventType: "policy.decision",
+          policyId: release.document.policyId,
+          policyVersion: release.document.version,
+          recordedAt: this.now().toISOString(),
+          payload
+        };
+        return createEvidenceRecordWithSigner(input, { sequence, previousHash, signer });
+      }
+    });
+
+    const payload = result.record.payload;
+    if (!isObject(payload) || typeof payload.policyHash !== "string" || !isObject(payload.decision)) {
+      throw new Error("STORED_DECISION_EVIDENCE_INVALID");
     }
-    const decision = evaluatePolicy(release.document, request.context);
-    const policyHash = await fingerprintPolicy(release.document);
-    const payload: RuntimeEvidencePayload = {
-      kind: "policy.decision",
-      policyHash,
-      decision: toJson(decision),
-      context: toJson(request.context),
-      enforcementClaim: "decision_only"
+    return {
+      decision: payload.decision as unknown as PolicyDecision,
+      policyHash: payload.policyHash,
+      evidence: result.record
     };
-    return this.append(principal.tenantId, principal.subjectId, request.streamId, request.idempotencyKey,
-      release.document.policyId, release.document.version, payload)
-      .then(({ evidence }) => ({ decision, policyHash, evidence }));
   }
 
   async acknowledgeEnforcement(
@@ -80,20 +138,17 @@ export class LockoutRuntime {
     policyId: string, policyVersion: string, payload: RuntimeEvidencePayload
   ): Promise<{ evidence: import("@lockout/proof-core").EvidenceRecord }> {
     const actorFingerprint = await sha256(new TextEncoder().encode(
-      `LOCKOUT:IDEMPOTENCY-SUBJECT:V1\\0${tenantId}\\0${subjectId}`
+      \`LOCKOUT:IDEMPOTENCY-SUBJECT:V1\0\${tenantId}\0\${subjectId}\`
     ));
     const requestHash = await sha256(new TextEncoder().encode(canonicalize(toJson({
       tenantId, actorFingerprint, streamId, policyId, policyVersion, payload
     }))));
-    const eventType = payload.kind;
     const input: Omit<EvidenceInput, "recordedAt"> = {
-      tenantId, streamId, eventType, policyId, policyVersion, payload
+      tenantId, streamId, eventType: payload.kind, policyId, policyVersion, payload
     };
     const result = await this.store.appendAtomically({
       tenantId, streamId, idempotencyKey, requestHash,
       create: async ({ sequence, previousHash }) => {
-        // Resolve a signer only for a genuinely new append. Idempotent retries
-        // must still return their original receipt during a signer outage.
         const signer = await this.keys.getActiveSigner(tenantId);
         requireText(signer.keyId, "signing key id");
         return createEvidenceRecordWithSigner({
