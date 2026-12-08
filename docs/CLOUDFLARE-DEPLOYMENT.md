@@ -40,4 +40,17 @@ The policy and signer paths are integrated in local workerd tests. Production st
 
 The edge Worker expects a separate `CHECKPOINT_SERVICE` service binding and `CHECKPOINT_SERVICE_TOKEN`. It publishes the current evidence stream head through the authenticated `POST /v1/evidence/checkpoints/publish` route and includes the latest signed checkpoint in evidence exports. The independent service must implement monotonic append-only publication and retrieval, sign the `lockout-checkpoint/v1` canonical envelope with a separately held Ed25519 key, and reject rollback or conflicting checkpoints. The verifier checks this signature only when its checkpoint public key was provisioned independently of the export.
 
-No service name or production binding is preconfigured here because the independent checkpoint Worker has not yet been deployed. Do not point this binding back at the same Lockout Worker or treat the local Workerd fixture as an independent production trust anchor.
+The repository now contains a separately deployable `packages/checkpoint-service` Worker named `lockout-checkpoints`, with its own SQLite-backed Durable Object namespace, monotonic/idempotent publication logic, authenticated publish/latest routes, and a distinct custody signing boundary. The edge Worker's Wrangler config now binds `CHECKPOINT_SERVICE` to that service name. This is code/configuration only: the checkpoint Worker has not been deployed, the edge binding will not resolve in production until both Workers are deployed in the correct order, and no custody service is supplied by this repository.
+
+
+## Separate checkpoint Worker deployment
+
+Deploy `packages/checkpoint-service/wrangler.jsonc` as its own Worker named `lockout-checkpoints`. Configure its required secrets before enabling the edge service binding:
+
+- `CHECKPOINT_SERVICE_TOKEN`: shared with the edge Worker as its `CHECKPOINT_SERVICE_TOKEN` secret.
+- `CHECKPOINT_CUSTODY_TOKEN`: credential for a separately operated checkpoint custody signer.
+- `CHECKPOINT_SIGNING_KEY_ID`: exact Ed25519 checkpoint key identifier.
+
+The checkpoint Worker requires a `CHECKPOINT_CUSTODY` service binding to the separately operated custody signer. Its endpoint contract is documented in `packages/checkpoint-service/README.md`. The custody signer must return a signature over the canonical checkpoint body with the `LOCKOUT:CHECKPOINT:V1\\0` domain prefix. The private key remains outside both edge and checkpoint Workers.
+
+Deployment order: provision the external checkpoint custody signer and independently distribute its public key; deploy the checkpoint Worker and its Durable Object migration; configure its secrets and custody service binding; deploy the edge Worker with its `CHECKPOINT_SERVICE` binding and matching service token; then run staging publish/retrieve/export/verify probes. Do not mark the chain operational until these steps have been exercised against the real Cloudflare services.
