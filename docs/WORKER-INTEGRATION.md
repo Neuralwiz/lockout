@@ -31,6 +31,19 @@ Configure `AUTH_SERVICE` and `KEY_CUSTODY` as Cloudflare service bindings using 
 
 
 
+
+## Independent checkpoint publication
+
+The Worker now exposes `POST /v1/evidence/checkpoints/publish`. It requires an administrator with `evidence:anchor`, derives the tenant from the trusted admin principal, reads and validates the current stream head, and sends only the checkpoint scope/count/head to the separate `CHECKPOINT_SERVICE` binding. The service returns a signed `lockout-checkpoint/v1` envelope. The Worker validates its shape and scope; cryptographic trust is checked independently by the verifier against a separately provisioned checkpoint public-key set.
+
+The service contract is:
+- `POST /v1/checkpoints/publish` with `{ tenantId, streamId, recordCount, headHash }`.
+- `POST /v1/checkpoints/latest` with `{ tenantId, streamId }`.
+- Both require the private service token. The publish operation must be append-only and idempotent: an identical count/head returns the same checkpoint; a lower count or a different head at an existing count is rejected; a higher count advances the stream checkpoint.
+- The response is `{ checkpoint: { protocol: "lockout-checkpoint/v1", checkpointId, tenantId, streamId, recordCount, headHash, issuedAt }, signature: { algorithm: "Ed25519", keyId, value } }`.
+
+Evidence exports now include `anchoredCheckpoint` from that separate service, or `null` if no checkpoint has yet been published. The export's local `checkpoint` remains a same-store consistency snapshot. Do not treat it as an external trust anchor. Checkpoint signing keys must be held outside the edge Worker and their public keys distributed to verifiers through a separately trusted channel.
+
 ## Evidence export
 
 `POST /v1/evidence/exports` requires an authenticated administrator with the `evidence:export` role and a JSON body containing `streamId`. The Worker derives the tenant from the trusted admin principal, reads the complete ordered stream from its tenant/stream-scoped Durable Object, checks that every sequence exists and that the final record matches the stored head, and returns a `lockout-evidence-bundle/v1` envelope.
