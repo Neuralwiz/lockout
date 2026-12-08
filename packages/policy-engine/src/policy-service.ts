@@ -134,13 +134,16 @@ export function createPolicyService(dependencies: PolicyServiceDependencies): {
         let expected: PolicyReleaseStatus;
         if (action === "approve") {
           expected = "draft";
-          next = await approvePolicyRelease(current, principal.actorId, now().toISOString());
+          try { next = await approvePolicyRelease(current, principal.actorId, now().toISOString()); }
+          catch { throw new Error("RELEASE_CONFLICT"); }
         } else if (action === "publish") {
           expected = "approved";
-          next = await publishPolicyRelease(current, now().toISOString());
+          try { next = await publishPolicyRelease(current, now().toISOString()); }
+          catch { throw new Error("RELEASE_CONFLICT"); }
         } else {
           expected = "published";
-          next = retirePolicyRelease(current, now().toISOString());
+          try { next = retirePolicyRelease(current, now().toISOString()); }
+          catch { throw new Error("RELEASE_CONFLICT"); }
         }
         if (!await dependencies.repository.transition(principal.tenantId, releaseId, expected, next)) {
           throw new Error("RELEASE_CONFLICT");
