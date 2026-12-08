@@ -10,13 +10,13 @@ The packages/worker entrypoint provides the first Worker boundary:
 - Authentication is delegated to the AUTH_SERVICE service binding. The Worker constructs AuthenticatedPrincipal only from that verified response; a tenant id in caller JSON is ignored.
 - Stream Durable Object identity is a SHA-256 digest of authenticated tenant id and stream id. The object claims its tenant/stream scope on first use and rejects later mismatches.
 - Before signing a new decision, the runtime recomputes the policy fingerprint and requires a distinct approver, matching approval fingerprint, valid approval/publication timestamps, and a non-retired release.
-- The namespace uses the SQLite-backed Durable Object migration in wrangler.jsonc.
+- The evidence stream, policy registry, and key registry are separate SQLite-backed Durable Object classes. Wrangler migrations add the policy and key registry namespaces without replacing the existing evidence-stream class.
 
 ## Required service bindings and secrets
 
 The Worker intentionally does not invent service names, credentials, or tenant key material. Before deployment, configure these service bindings in Cloudflare or extend wrangler.jsonc with the actual Worker names:
 
-The repository contains service cores for the policy and signer boundaries, but not deployable service Workers or production persistence adapters. The policy core exposes `POST /v1/drafts`, `POST /v1/releases/:releaseId/approve`, `POST /v1/releases/:releaseId/publish`, `POST /v1/releases/:releaseId/retire`, and the runtime lookup below. Its repository contract requires tenant-scoped reads and atomic compare-and-swap transitions. The signer core exposes the two signer routes below and delegates private-key operations to an injected custody provider.
+The repository contains service cores for the policy and signer boundaries, plus persistent policy and key registry Durable Object adapters. The policy core exposes `POST /v1/drafts`, `POST /v1/releases/:releaseId/approve`, `POST /v1/releases/:releaseId/publish`, `POST /v1/releases/:releaseId/retire`, and the runtime lookup below. Its repository contract requires tenant-scoped reads and atomic compare-and-swap transitions. The policy Durable Object stores immutable releases, the active-policy pointer, and a hash-chained audit event in one transaction. The key registry Durable Object stores public key metadata, atomically rotates/revokes key state, and commits a separate hash-chained audit event in the same transaction. These DO adapters are exported and integration-tested, but are not yet wired to the external POLICY_SERVICE or SIGNER_SERVICE HTTP bindings. The signer core exposes the two signer routes below and delegates private-key operations to an injected custody provider.
 
 | Binding | Contract |
 |---|---|
@@ -83,6 +83,8 @@ The integration fixture supplies local, deterministic service-binding implementa
 - Ed25519 signatures verify against the fixture's public key
 - a signer response carrying another tenant's key metadata fails closed before evidence is appended
 - equal stream names remain isolated across tenants
+- policy release creation, approval, publication, active lookup and audit reads use a real SQLite-backed Durable Object
+- key registration and atomic rotation use a separate SQLite-backed Durable Object
 
 These tests validate the Worker/DO boundary and protocol integration inside `workerd`; they do not validate a deployed Cloudflare account, real customer identity provider, production policy service, or production key custody.
 
@@ -92,6 +94,7 @@ Run `npm run check` to execute typechecking, all unit and Workers-runtime tests,
 
 The repository now contains a Worker entrypoint and SQLite Durable Object class configuration, but this is not yet a live deployment. Before production:
 
+- Connect the policy admin/runtime service to POLICY_REGISTRIES and connect the signer registry to KEY_REGISTRIES.
 - Bind real auth, policy, and signer services and implement their matching contracts.
 - Add Cloudflare Vitest integration tests using the actual Workers runtime, not only structural fakes.
 - Configure service-to-service authentication, rate limits, abuse controls, and CORS policy if browser clients need it.
