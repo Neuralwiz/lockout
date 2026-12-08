@@ -30,6 +30,13 @@ Decision evaluation now reads the exact published policy directly from the tenan
 Configure `AUTH_SERVICE` and `KEY_CUSTODY` as Cloudflare service bindings using the actual deployed Worker service names, and configure `KEY_CUSTODY_TOKEN` as a secret. Do not substitute an in-memory production key map, store private key bytes in the edge Worker, or expose the internal signer core as a customer-facing route. Service bindings alone are not a substitute for application-level authorization.
 
 
+
+## Evidence export
+
+`POST /v1/evidence/exports` requires an authenticated administrator with the `evidence:export` role and a JSON body containing `streamId`. The Worker derives the tenant from the trusted admin principal, reads the complete ordered stream from its tenant/stream-scoped Durable Object, checks that every sequence exists and that the final record matches the stored head, and returns a `lockout-evidence-bundle/v1` envelope.
+
+The included checkpoint is a snapshot from the same evidence store. It is useful for detecting accidental truncation during export, but it is **not an independent trust anchor**. A verifier must compare it with a checkpoint obtained through a separate trusted/anchored channel. R2 archival, authenticated external checkpoint publication, and independent key-trust snapshots remain production gates.
+
 ## Authenticated key lifecycle API
 
 Key lifecycle orchestration is exposed only to administrators whose trusted `AUTH_SERVICE /v1/admin-principal` response includes `key:admin`:
