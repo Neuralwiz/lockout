@@ -15,6 +15,7 @@ export interface PolicyAdminPrincipal {
 export interface PolicyReleaseRepository {
   create(release: PolicyRelease): Promise<boolean>;
   get(tenantId: string, releaseId: string): Promise<PolicyRelease | null>;
+  getPublished(tenantId: string, policyId: string): Promise<PolicyRelease | null>;
   /** Must be an atomic compare-and-swap on tenant, release id and expected status. */
   transition(
     tenantId: string,
