@@ -12,7 +12,7 @@ export interface KeyAdminRepository {
   revoke(input: { tenantId: string; keyId: string; revokedAt: string; reason: string; actorId: string }): Promise<boolean>;
 }
 export interface KeyCustodyAdmin {
-  createKey(tenantId: string): Promise<{ tenantId: string; keyId: string; algorithm: string; publicKeyHex: string }>;
+  createKey(tenantId: string, idempotencyKey: string): Promise<{ tenantId: string; keyId: string; algorithm: string; publicKeyHex: string }>;
   revokeKey(tenantId: string, keyId: string): Promise<void>;
 }
 export interface KeyAdminDependencies {
