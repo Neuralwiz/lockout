@@ -1,0 +1,21 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "lockout-edge",
+  "main": "packages/worker/src/index.ts",
+  "compatibility_date": "2026-12-08",
+  "durable_objects": {
+    "bindings": [
+      { "name": "EVIDENCE_STREAMS", "class_name": "LockoutEvidenceDurableObject" },
+      { "name": "POLICY_REGISTRIES", "class_name": "LockoutPolicyRegistryDurableObject" },
+      { "name": "KEY_REGISTRIES", "class_name": "LockoutKeyRegistryDurableObject" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["LockoutEvidenceDurableObject"] },
+    { "tag": "v2", "new_sqlite_classes": ["LockoutPolicyRegistryDurableObject", "LockoutKeyRegistryDurableObject"] }
+  ],
+  "services": [
+    { "binding": "CHECKPOINT_SERVICE", "service": "lockout-checkpoints" }
+  ],
+  "observability": { "enabled": true }
+}
