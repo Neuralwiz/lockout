@@ -5,17 +5,52 @@
   "compatibility_date": "2026-12-08",
   "durable_objects": {
     "bindings": [
-      { "name": "EVIDENCE_STREAMS", "class_name": "LockoutEvidenceDurableObject" },
-      { "name": "POLICY_REGISTRIES", "class_name": "LockoutPolicyRegistryDurableObject" },
-      { "name": "KEY_REGISTRIES", "class_name": "LockoutKeyRegistryDurableObject" }
+      {
+        "name": "EVIDENCE_STREAMS",
+        "class_name": "LockoutEvidenceDurableObject"
+      },
+      {
+        "name": "POLICY_REGISTRIES",
+        "class_name": "LockoutPolicyRegistryDurableObject"
+      },
+      {
+        "name": "KEY_REGISTRIES",
+        "class_name": "LockoutKeyRegistryDurableObject"
+      },
+      {
+        "name": "AGE_ASSERTION_REPLAYS",
+        "class_name": "LockoutAgeAssertionReplayDurableObject"
+      }
     ]
   },
   "migrations": [
-    { "tag": "v1", "new_sqlite_classes": ["LockoutEvidenceDurableObject"] },
-    { "tag": "v2", "new_sqlite_classes": ["LockoutPolicyRegistryDurableObject", "LockoutKeyRegistryDurableObject"] }
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "LockoutEvidenceDurableObject"
+      ]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": [
+        "LockoutPolicyRegistryDurableObject",
+        "LockoutKeyRegistryDurableObject"
+      ]
+    },
+    {
+      "tag": "v3",
+      "new_sqlite_classes": [
+        "LockoutAgeAssertionReplayDurableObject"
+      ]
+    }
   ],
   "services": [
-    { "binding": "CHECKPOINT_SERVICE", "service": "lockout-checkpoints" }
+    {
+      "binding": "CHECKPOINT_SERVICE",
+      "service": "lockout-checkpoints"
+    }
   ],
-  "observability": { "enabled": true }
+  "observability": {
+    "enabled": true
+  }
 }
