@@ -7,7 +7,8 @@
     "@lockout/proof-core": "0.1.0",
     "@lockout/policy-engine": "0.1.0",
     "@lockout/runtime": "0.1.0",
-    "@lockout/key-management": "0.1.0"
+    "@lockout/key-management": "0.1.0",
+    "@lockout/age-assurance": "0.1.0"
   },
   "exports": {
     ".": "./src/index.ts"
