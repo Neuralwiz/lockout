@@ -4,6 +4,7 @@ import { createPolicyService } from "@lockout/policy-engine";
 import type { PolicyReleaseRepository, PolicyAdminPrincipal } from "@lockout/policy-engine";
 import { createSignerService, createKeyAdminService } from "@lockout/key-management";
 import type { EvidenceHashSigner } from "@lockout/proof-core";
+import { DurableObjectReplayProtectionStore, type ReplayDurableStorage } from "@lockout/age-assurance";
 import { LockoutRuntime } from "@lockout/runtime";
 import type { AuthenticatedPrincipal, DecisionRequest, EnforcementAcknowledgement } from "@lockout/runtime";
 import { DurableObjectEvidenceStore, type DurableObjectStorageLike } from "@lockout/runtime";
@@ -53,6 +54,7 @@ export interface LockoutWorkerEnv {
   readonly EVIDENCE_STREAMS: DurableObjectNamespaceLike;
   readonly POLICY_REGISTRIES: DurableObjectNamespaceLike;
   readonly KEY_REGISTRIES: DurableObjectNamespaceLike;
+  readonly AGE_ASSERTION_REPLAYS: DurableObjectNamespaceLike;
   readonly AUTH_SERVICE: ServiceBinding;
   readonly KEY_CUSTODY: ServiceBinding;
   readonly KEY_CUSTODY_TOKEN: string;
@@ -350,6 +352,22 @@ function acknowledgementRequest(value: Record<string, unknown>): EnforcementAckn
     outcome,
     ...(value.integrationRef === undefined ? {} : { integrationRef: text(value.integrationRef, "integration_ref") })
   };
+}
+
+export class LockoutAgeAssertionReplayDurableObject extends DurableObject<LockoutWorkerEnv> {
+  async consume(input: { issuer: string; tokenId: string; expiresAt: number }): Promise<boolean> {
+    if (!input.issuer.trim()) throw new TypeError("INVALID_REPLAY_ISSUER");
+    const storage = this.ctx.storage as DurableObjectStorageLike;
+    await storage.transaction(async transaction => {
+      const currentIssuer = await transaction.get<string>("__lockout_replay_issuer");
+      if (currentIssuer && currentIssuer !== input.issuer) throw new Error("REPLAY_STORE_ISSUER_SCOPE_MISMATCH");
+      if (!currentIssuer) await transaction.put("__lockout_replay_issuer", input.issuer);
+    });
+    return new DurableObjectReplayProtectionStore(
+      storage as DurableObjectStorageLike & ReplayDurableStorage,
+      input.issuer
+    ).consume(input);
+  }
 }
 
 abstract class TenantScopedDurableObject extends DurableObject<LockoutWorkerEnv> {
