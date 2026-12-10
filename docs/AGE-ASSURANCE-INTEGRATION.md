@@ -16,7 +16,8 @@ The verifier accepts only `u13`, `u16`, `u18`, and `adult`; `unknown` is not a v
 
 ## Production requirements
 
-- Implement `ReplayProtectionStore.consume` with atomic uniqueness on (issuer, jti), expiry and durable storage. An in-memory Set is for tests only.
+- The Worker now has an issuer-scoped SQLite-backed Durable Object binding for replay protection. `DurableObjectReplayProtectionStore.consume` performs its uniqueness check and write inside one storage transaction, and stores a SHA-256 digest of `jti` rather than the raw token id. The in-memory Set in verifier tests is test-only.
+- The replay Durable Object is an infrastructure primitive; the public decision API does not yet accept provider assertions. Wire it only through a future authenticated provider-verification flow after trusted issuer/key configuration and nonce issuance are implemented.
 - Load provider keys from authenticated server-side trust configuration; validate key rotation and revocation.
 - Bind nonce to tenant, user session, purpose and jurisdiction; use a high-entropy nonce with short expiry.
 - Do not log bearer tokens or raw assertions.
