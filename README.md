@@ -14,9 +14,9 @@ The initial product boundary is deliberately narrow:
 
 ## Status
 
-The repository contains a tested policy/proof foundation, tenant runtime, compare-and-append Durable Object storage adapter, independent verifier, key lifecycle primitives, and a Cloudflare Worker entrypoint with SQLite Durable Object configuration.
+The repository contains a tested policy/proof foundation, tenant runtime, compare-and-append Durable Object storage adapter, independent verifier, key lifecycle primitives, a Cloudflare Worker entrypoint, and a separately deployable checkpoint Worker. The `@lockout/sdk` workspace package provides a typed client for decision, enforcement acknowledgement, evidence export, and checkpoint publication routes.
 
-The Worker is an integration scaffold until real authentication, policy, and isolated signer service bindings are configured. It has not been deployed. Nothing in this foundation should be treated as a production compliance certification.
+The Workers are integration foundations until real authentication, policy, signer, and checkpoint custody service bindings are configured. They have not been deployed. Nothing in this foundation should be treated as a production compliance certification.
 
 ## Principles
 
@@ -35,8 +35,9 @@ The Worker is an integration scaffold until real authentication, policy, and iso
 - `packages/runtime`: tenant-scoped decision/enforcement lifecycle and atomic append contract.
 - `packages/key-management`: pure tenant key lifecycle state transitions; not a production key custody service.
 - `packages/verifier`: portable evidence bundle parser and independent cryptographic verifier.
-- `packages/worker`: Cloudflare Worker API and per-stream Durable Object class.
-- `wrangler.jsonc`: SQLite-backed Durable Object namespace and migration configuration.
+- `packages/worker`: Cloudflare Worker API and per-stream Durable Object classes.
+- `packages/checkpoint-service`: separate checkpoint Worker and SQLite-backed monotonic checkpoint registry.
+- `packages/sdk`: typed TypeScript client for application integrations.
 - `docs/`: architecture, protocol, security model, service contracts, and deployment gates.
 
 ## Development
@@ -48,13 +49,13 @@ npm install
 npm run check
 ~~~
 
-`npm run check` includes typechecking, unit tests, Workers-runtime integration tests, TypeScript build, and a Wrangler deployment dry run. The dry run does not deploy.
+`npm run check` includes typechecking, unit tests, Workers-runtime integration tests, TypeScript build, and Wrangler deployment dry runs. Dry runs do not deploy.
 
-## Current production gates
+## Production gates
 
-- Real auth, published-policy, and signer service bindings are not yet connected. Their required contracts are documented in [docs/WORKER-INTEGRATION.md](docs/WORKER-INTEGRATION.md).
-- Private-key custody, authenticated administration, atomic production rotation, revocation history, and dated trust snapshots remain unimplemented.
-- CI now runs Cloudflare Workers Vitest integration tests in the local `workerd` runtime against a real SQLite-backed Durable Object, using deterministic test service bindings. A live staging deployment and production service bindings are still required.
+- Real auth, published-policy, signer, and checkpoint custody service bindings are not yet connected. Their contracts are documented in [docs/WORKER-INTEGRATION.md](docs/WORKER-INTEGRATION.md) and [docs/CLOUDFLARE-DEPLOYMENT.md](docs/CLOUDFLARE-DEPLOYMENT.md).
+- Private-key custody, authenticated administration, atomic production rotation, revocation history, and dated trust snapshots remain production gates.
+- CI runs Cloudflare Workers Vitest integration tests in local `workerd` against SQLite-backed Durable Objects using deterministic test bindings. Live staging deployment and production service bindings are still required.
 - Independent checkpoints must be published and retained outside the same untrusted export before they can detect coordinated truncation or rollback.
 - R2 export/retention and customer-controlled archival are not yet implemented.
 - The policy engine is a small deterministic foundation, not a legal rules library.
