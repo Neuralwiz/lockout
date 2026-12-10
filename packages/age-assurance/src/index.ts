@@ -97,3 +97,5 @@ export async function verifyAgeAssertion(
     assurance_profile: claims.assurance_profile, policy_version: claims.policy_version
   });
 }
+
+export * from "./durable-object-store.js";
