@@ -62,7 +62,9 @@ export async function verifyAgeAssertion(
   try { key = await crypto.subtle.importKey("jwk", jwk, { name: "Ed25519" }, false, ["verify"]); }
   catch { return fail("UNKNOWN_SIGNING_KEY"); }
   let valid = false;
-  try { valid = await crypto.subtle.verify({ name: "Ed25519" }, key, decodeBase64Url(s), new TextEncoder().encode(h + "." + p)); }
+  const signature = decodeBase64Url(s);
+  const signatureBuffer = signature.buffer.slice(signature.byteOffset, signature.byteOffset + signature.byteLength) as ArrayBuffer;
+  try { valid = await crypto.subtle.verify({ name: "Ed25519" }, key, signatureBuffer, new TextEncoder().encode(h + "." + p)); }
   catch { fail("INVALID_SIGNATURE"); }
   if (!valid) fail("INVALID_SIGNATURE");
   if (!isRecord(claims) || typeof claims.iss !== "string"
@@ -83,12 +85,14 @@ export async function verifyAgeAssertion(
   const now = input.now ?? Math.floor(Date.now() / 1000);
   const skew = provider.clockSkewSeconds ?? 60;
   const maxLifetime = provider.maxTokenLifetimeSeconds ?? 600;
-  if (claims.exp <= now) fail("ASSERTION_EXPIRED");
-  if (claims.iat > now + skew) fail("ASSERTION_NOT_YET_VALID");
-  if (claims.exp <= claims.iat || claims.exp - claims.iat > maxLifetime) fail("ASSERTION_LIFETIME_TOO_LONG");
-  if (!await replayStore.consume({ issuer: claims.iss, tokenId: claims.jti, expiresAt: claims.exp })) fail("ASSERTION_REPLAYED");
+  const issuedAt = claims.iat as number;
+  const expiresAt = claims.exp as number;
+  if (expiresAt <= now) fail("ASSERTION_EXPIRED");
+  if (issuedAt > now + skew) fail("ASSERTION_NOT_YET_VALID");
+  if (expiresAt <= issuedAt || expiresAt - issuedAt > maxLifetime) fail("ASSERTION_LIFETIME_TOO_LONG");
+  if (!await replayStore.consume({ issuer: claims.iss, tokenId: claims.jti, expiresAt })) fail("ASSERTION_REPLAYED");
   return Object.freeze({
-    iss: claims.iss, aud: claims.aud, sub: claims.sub, iat: claims.iat, exp: claims.exp, jti: claims.jti,
+    iss: claims.iss, aud: claims.aud, sub: claims.sub, iat: issuedAt, exp: expiresAt, jti: claims.jti,
     nonce: claims.nonce, jurisdiction: claims.jurisdiction, age_band: claims.age_band, method: claims.method,
     assurance_profile: claims.assurance_profile, policy_version: claims.policy_version
   });
