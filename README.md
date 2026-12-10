@@ -16,6 +16,8 @@ The initial product boundary is deliberately narrow:
 
 The repository contains a tested policy/proof foundation, tenant runtime, compare-and-append Durable Object storage adapter, independent verifier, key lifecycle primitives, a Cloudflare Worker entrypoint, and a separately deployable checkpoint Worker. The `@lockout/sdk` workspace package provides a typed client for decision, enforcement acknowledgement, evidence export, and checkpoint publication routes.
 
+The policy engine now includes an initial UK 16+ social-account policy pack. It is a deterministic, testable policy fixture based on draft regulations and draft Ofcom guidance, not an age-verification provider or compliance certification. See [docs/UK-AGE-ASSURANCE.md](docs/UK-AGE-ASSURANCE.md).
+
 The Workers are integration foundations until real authentication, policy, signer, and checkpoint custody service bindings are configured. They have not been deployed. Nothing in this foundation should be treated as a production compliance certification.
 
 ## Principles
